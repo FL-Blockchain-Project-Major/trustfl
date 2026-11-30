@@ -267,7 +267,10 @@ Dataset partitions prepared for 3 clients in /tmp/partitions
 ```
 Result per site: `train=120` and `val=30` images (`client_0` → Hospital A, `client_1` → Hospital B, `client_2` → Factory C). Copy only that site's `client_N/` directory to that site.
 
-> If you use the `--dirichlet` (non-IID) option instead, check the per-client image counts first; this walkthrough used the default split only.
+> The `--dirichlet` (non-IID) option deterministically assigns at least one usable
+> sample to every client and preserves client isolation. It fails before creating
+> partitions if there are fewer usable samples than clients; this walkthrough uses
+> the default split only.
 
 ### 5.2 Generate each identity **at the site** (the private key never leaves it)
 Run from the repository root on each edge machine:

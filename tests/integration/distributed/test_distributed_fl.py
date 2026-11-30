@@ -414,12 +414,12 @@ class TestDistributedFL(unittest.TestCase):
                 except Exception:
                     pass
 
-    # ── test_07: 3 clients, 3 rounds, signatures on, allowlist on, real data ──
+    # ── test_07: 3 clients, 2 rounds, signatures on, allowlist on, real data ──
 
     def test_07_three_clients_three_rounds_signatures_allowlist_real_data(self) -> None:
         """
         End-to-end integration test:
-        - 3 clients over 2 rounds
+        - 3 clients over 2 configured rounds
         - require_signatures = True
         - Allowlist enabled via COORDINATOR_ENROLLMENT_ALLOWLIST
         - Real VisDrone (or deterministic synthetic) dataset partitioned with partition_dataset

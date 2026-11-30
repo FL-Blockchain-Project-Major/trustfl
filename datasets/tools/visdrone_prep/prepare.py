@@ -16,7 +16,57 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+from PIL import Image
 from trustfl_ml.dataset import VisDroneParser
+
+_IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png"}
+
+
+def _usable_images(images_dir: Path, annotations_dir: Path) -> list[Path]:
+    """Return only readable images with at least one usable VisDrone label."""
+    usable: list[Path] = []
+    for image in sorted(path for path in images_dir.iterdir() if path.suffix.lower() in _IMAGE_SUFFIXES):
+        annotation = annotations_dir / f"{image.stem}.txt"
+        if not annotation.is_file():
+            continue
+        try:
+            with Image.open(image) as opened:
+                width, height = opened.size
+            if width <= 0 or height <= 0:
+                continue
+            if any(
+                VisDroneParser.parse_annotation_line(line, width, height) is not None
+                for line in annotation.read_text(encoding="utf-8").splitlines()
+            ):
+                usable.append(image)
+        except (OSError, UnicodeDecodeError):
+            continue
+    return usable
+
+
+def _dirichlet_counts(
+    rng: random.Random, total_samples: int, num_clients: int, alpha: float
+) -> list[int]:
+    """Allocate every client one sample, then distribute the remainder by weight.
+
+    Largest-remainder allocation preserves the requested total exactly and avoids
+    the rounding correction that previously removed the sole sample from client 0.
+    """
+    counts = [1] * num_clients
+    remaining = total_samples - num_clients
+    if remaining == 0:
+        return counts
+
+    weights = [rng.gammavariate(alpha, 1.0) for _ in range(num_clients)]
+    total_weight = sum(weights)
+    quotas = [weight / total_weight * remaining for weight in weights]
+    whole = [int(quota) for quota in quotas]
+    counts = [base + extra for base, extra in zip(counts, whole, strict=True)]
+    leftovers = remaining - sum(whole)
+    # Stable tie-breaking makes allocations reproducible for the same seed.
+    for index in sorted(range(num_clients), key=lambda i: (-(quotas[i] - whole[i]), i))[:leftovers]:
+        counts[index] += 1
+    return counts
 
 
 def partition_dataset(
@@ -41,30 +91,33 @@ def partition_dataset(
     ann_dir = Path(annotations_dir)
     out_dir = Path(output_dir)
 
+    if num_clients < 1:
+        raise ValueError(f"num_clients must be at least 1, got {num_clients}")
+    if samples_per_client < 1:
+        raise ValueError(f"samples_per_client must be at least 1, got {samples_per_client}")
+    if dirichlet and alpha <= 0:
+        raise ValueError(f"alpha must be greater than 0 for Dirichlet partitioning, got {alpha}")
+
     print(f"==> Validating source dataset at {img_dir} and {ann_dir}...")
-    stats = VisDroneParser.validate_dataset(img_dir, ann_dir, check_images_readable=False)
+    stats = VisDroneParser.validate_dataset(img_dir, ann_dir, check_images_readable=True)
     print(
         f"Source verified: {stats['valid_pairs']} valid image-annotation pairs ({stats['total_boxes']} bounding boxes)."
     )
 
-    image_files = sorted(
-        [f for f in img_dir.iterdir() if f.suffix.lower() in {".jpg", ".jpeg", ".png"}]
-    )
-
     # Shuffle with seed instead of sequential slices for realistic data partitioning
     rng = random.Random(seed)
-    valid_images = [img for img in image_files if (ann_dir / f"{img.stem}.txt").is_file()]
+    valid_images = _usable_images(img_dir, ann_dir)
+    if len(valid_images) < num_clients:
+        raise ValueError(
+            "Cannot create non-empty isolated client partitions: "
+            f"{len(valid_images)} usable samples for {num_clients} clients."
+        )
     rng.shuffle(valid_images)
 
     if dirichlet:
         # Realistic non-IID split: proportions drawn from Dirichlet distribution
-        gamma_weights = [rng.gammavariate(alpha, 1.0) for _ in range(num_clients)]
-        total_weight = sum(gamma_weights)
-        proportions = [w / total_weight for w in gamma_weights]
         total_target_samples = min(len(valid_images), num_clients * samples_per_client)
-        client_counts = [max(1, int(round(p * total_target_samples))) for p in proportions]
-        diff = total_target_samples - sum(client_counts)
-        client_counts[0] += diff
+        client_counts = _dirichlet_counts(rng, total_target_samples, num_clients, alpha)
 
         offset = 0
         client_images_map: dict[int, list[Path]] = {}
