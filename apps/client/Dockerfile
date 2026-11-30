@@ -4,11 +4,18 @@ WORKDIR /app
 COPY pyproject.toml requirements.txt README.md ./
 COPY packages/ ./packages/
 COPY apps/client/ ./apps/client/
-RUN pip install --no-cache-dir -r requirements.txt && \
-    pip install --no-cache-dir --no-deps . && \
-    apt-get update && apt-get install -y --no-install-recommends nodejs npm && \
+# OpenCV is imported by the real Ultralytics YOLO path.  The slim base omits
+# these shared libraries, causing import-time libxcb failures.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        libgl1 \
+        libglib2.0-0 \
+        libxcb1 \
+        nodejs \
+        npm && \
     cd packages/zkp && npm ci --omit=dev && \
     rm -rf /var/lib/apt/lists/*
+RUN pip install --no-cache-dir -r requirements.txt && \
+    pip install --no-cache-dir --no-deps .
 # PYTHONPATH must include each package subdirectory so sub-packages (e.g.
 # trustfl_crypto, trustfl_ml) are importable as top-level modules.
 # The repo layout is packages/<name>/trustfl_<name>/, so each packages/<name>/

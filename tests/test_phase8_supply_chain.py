@@ -98,6 +98,15 @@ def test_dockerfiles_have_non_root_users():
         assert "USER " in content, f"{df} is missing non-root USER directive"
 
 
+def test_python_slim_images_include_opencv_runtime_libraries():
+    """Prevent import-time OpenCV failures in production container smoke tests."""
+    for name in ("api", "client", "coordinator"):
+        content = (ROOT / "apps" / name / "Dockerfile").read_text(encoding="utf-8")
+        assert "libgl1" in content, f"apps/{name}/Dockerfile lacks the OpenCV GL runtime"
+        assert "libxcb1" in content, f"apps/{name}/Dockerfile lacks the OpenCV libxcb runtime"
+        assert "libglib2.0-0" in content, f"apps/{name}/Dockerfile lacks the GLib runtime"
+
+
 def test_secret_scanner_configuration_present():
     ignore_file = ROOT / ".gitleaksignore"
     assert ignore_file.is_file(), "Missing .gitleaksignore file"
