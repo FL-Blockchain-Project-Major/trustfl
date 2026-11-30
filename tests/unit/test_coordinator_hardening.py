@@ -1,5 +1,7 @@
 """Regression tests for coordinator admission and quorum safety."""
 
+import time
+
 from apps.coordinator.network.server import CoordinatorState
 
 
@@ -46,3 +48,47 @@ def test_timeout_without_quorum_records_failed_not_finalized():
     assert state.current_round == 2
     # Round should be done since num_rounds=1
     assert state._status_label() == "DONE"
+
+
+def test_timeout_defers_aggregation_while_valid_update_is_inflight():
+    """A slow durable write must not cause a stale-update quorum failure."""
+    state = CoordinatorState(
+        min_clients=3,
+        num_rounds=1,
+        round_timeout_seconds=0.0,
+        heartbeat_timeout_seconds=60.0,
+        require_signatures=False,
+    )
+    for client_id in ("client-1", "client-2", "client-3"):
+        assert state.register_client(client_id, {})
+
+    # Simulate two committed updates while the third has passed admission and
+    # is still completing storage/blockchain persistence.
+    with state.lock:
+        state.pending_updates = {
+            "client-1": {"client_id": "client-1", "parameters": [[1.0]], "num_examples": 1, "metrics": {}},
+            "client-2": {"client_id": "client-2", "parameters": [[3.0]], "num_examples": 1, "metrics": {}},
+        }
+        state._inflight_updates.add("client-3")
+        state.round_start_time = time.time() - 1.0
+
+    state.monitor_tick()
+
+    assert state.current_round == 1
+    assert state.round_history == []
+    assert state._round_active is True
+
+    with state.lock:
+        state._inflight_updates.remove("client-3")
+        state.pending_updates["client-3"] = {
+            "client_id": "client-3",
+            "parameters": [[5.0]],
+            "num_examples": 1,
+            "metrics": {},
+        }
+
+    state._aggregate_round()
+
+    assert state.wait_until_done(timeout=1.0)
+    assert state.round_history[0]["num_successful_clients"] == 3
+    assert state.round_history[0].get("status") != "FAILED"

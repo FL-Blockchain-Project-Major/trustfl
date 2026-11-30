@@ -927,8 +927,13 @@ class CoordinatorState:
                     info["status"] = "OFFLINE"
                     logger.warning("Client %s marked OFFLINE (heartbeat timeout)", cid)
 
-            # Check round timeout
-            if (
+            # Do not turn a valid update that is already being durably processed
+            # into a quorum failure merely because that I/O crossed the round
+            # deadline.  submit_update reserves the client before storage and
+            # blockchain work and commits it to pending_updates only afterwards.
+            # Without this guard, the monitor can aggregate the earlier clients,
+            # fail the round, and reject the reserved update as stale.
+            round_deadline_reached = (
                 self.current_round > 0
                 and self.current_round <= self.num_rounds
                 and self._round_active
@@ -940,7 +945,15 @@ class CoordinatorState:
                         and len(self.pending_updates) >= len(self.active_clients)
                     )
                 )
-            ):
+            )
+            if round_deadline_reached and self._inflight_updates:
+                logger.info(
+                    "Round %d deadline reached with %d update(s) in durable processing; "
+                    "deferring timeout aggregation",
+                    self.current_round,
+                    len(self._inflight_updates),
+                )
+            elif round_deadline_reached:
                 logger.warning(
                     "Round %d timed out after %.1f s",
                     self.current_round,
