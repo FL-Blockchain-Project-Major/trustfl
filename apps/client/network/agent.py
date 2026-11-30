@@ -383,9 +383,16 @@ class DistributedClientAgent:
         global_params: list[list[float]],
         config: dict[str, Any],
     ) -> tuple | None:
-        """Run train_fn in a thread; return None if it exceeds training_timeout."""
+        """Run train_fn while preserving liveness heartbeats.
+
+        Training real YOLO models can legitimately exceed a coordinator's
+        heartbeat interval.  The polling thread cannot send heartbeats while it
+        waits for training, so use a small companion thread to retain the
+        client's active lease without changing coordinator timeout semantics.
+        """
         result_holder: list[Any] = [None]
         exc_holder: list[Exception | None] = [None]
+        heartbeat_stop = threading.Event()
 
         def _run() -> None:
             try:
@@ -394,8 +401,27 @@ class DistributedClientAgent:
                 exc_holder[0] = exc
 
         t = threading.Thread(target=_run, daemon=True)
+        heartbeat_interval = min(max(self.poll_interval, 0.1), 5.0)
+
+        def _keep_alive() -> None:
+            while not heartbeat_stop.wait(heartbeat_interval):
+                if self._stop_event.is_set():
+                    return
+                try:
+                    self._heartbeat()
+                except Exception as exc:  # pragma: no cover - HTTP helper handles failures
+                    logger.warning("[%s] Training heartbeat failed: %s", self.client_id, exc)
+
+        heartbeat_thread = threading.Thread(
+            target=_keep_alive,
+            daemon=True,
+            name=f"training-heartbeat-{self.client_id}",
+        )
         t.start()
+        heartbeat_thread.start()
         t.join(timeout=self.training_timeout)
+        heartbeat_stop.set()
+        heartbeat_thread.join(timeout=heartbeat_interval + 1.0)
         if t.is_alive():
             logger.warning(
                 "[%s] Training timed out after %.1f s", self.client_id, self.training_timeout

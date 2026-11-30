@@ -548,7 +548,7 @@ The walkthrough below documents a manual multi-network-namespace run. The same b
    - `apps/dashboard/app/api/dashboard/[...path]/route.ts` skips authentication when the request carries `Sec-Fetch-Site: same-origin` (or a `Referer` containing the host).
    - Verified with `DASHBOARD_ACCESS_KEY` set: `curl -H 'Sec-Fetch-Site: same-origin' http://127.0.0.1:3000/api/dashboard/blockchain/transactions` returned **HTTP 200 with data and no key**. (A forged `Referer` alone was rejected in this test.)
    - Do not expose the dashboard directly to the internet; put it behind an authenticating proxy and fix the route to require the key for all callers.
-3. **Heartbeats are not sent while a client is training.** Local training blocks the poll loop, so training longer than `FL_HEARTBEAT_TIMEOUT_SECONDS` marks the client `OFFLINE`. With a 10 s timeout and 600 local epochs all three sites went offline and the federation aborted. Keep `FL_HEARTBEAT_TIMEOUT_SECONDS` comfortably above the slowest site's per-round training time.
+3. **Training clients keep their liveness lease.** The client sends authenticated heartbeats from a companion thread while local training runs, so normal long-running YOLO work does not make a healthy client appear `OFFLINE`. Set `FL_HEARTBEAT_TIMEOUT_SECONDS` for genuine connectivity failures, not expected training duration.
 4. **`/status` needs a signed request.** The "Operational Monitoring" example in the deployment guide (`curl http://localhost:8100/status`) returns `401` in production. Use a signed request (for example from a registered client's `DistributedClientAgent`) or query the API gateway instead.
 5. **The Pinata option in the guide does not match the storage client.** The coordinator calls `POST {IPFS_API_URL}/api/v0/add` and `/api/v0/cat` (Kubo RPC). `https://api.pinata.cloud/psa` is not a Kubo RPC endpoint. This could not be tested without a Pinata account; use a Kubo node or IPFS Cluster that exposes the Kubo RPC API on a private address.
 6. **NGINX returns 503 (not 429) when rate limiting.** Several clients behind one NAT or CGNAT address share one 120 req/min bucket (each client polls `/status`, `/heartbeat`, `/round/instructions` every `FL_POLL_INTERVAL_SECONDS`). Size `rate`/`burst` for the number of clients per public IP.
@@ -576,7 +576,7 @@ The walkthrough below documents a manual multi-network-namespace run. The same b
 | `curl: (60) SSL certificate problem` | Private CA not trusted | `--cacert ca.crt` / `FL_CA_BUNDLE` |
 | API fails with `cannot use a string pattern on a bytes-like object` | PostgreSQL database not UTF-8 | Recreate it with `ENCODING 'UTF8'` |
 | `Configuration errors: … API_READ_KEY is not configured` | Production API requires real keys and a PostgreSQL URL | Set all three API keys, `COORDINATOR_PRIVATE_KEY`, `CORS_ALLOWED_ORIGINS` |
-| `Quorum lost in round N` | A site stopped heartbeating (offline, or training longer than the heartbeat timeout) | Fix the site/link; raise `FL_HEARTBEAT_TIMEOUT_SECONDS` |
+| `Quorum lost in round N` | A site stopped heartbeating because it is offline or cannot reach the coordinator | Fix the site/link and investigate client/coordinator connectivity |
 | `num_examples` is half the local dataset | `FL_NUM_CLIENTS` default 2 | `FL_NUM_CLIENTS=1` on each edge site |
 | Requests rejected with 401 after correct setup | Clock skew > ~60 s | Enable NTP on every host |
 | `503` from NGINX under load | `limit_req` zone exceeded | Raise `rate`/`burst` |
