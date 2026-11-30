@@ -252,7 +252,10 @@ class DistributedClientAgent:
         global_params = instructions.get("global_parameters", [])
         config = instructions.get("config", {})
 
-        # 3. Train with timeout
+        # 3. Train with timeout.  Training heartbeats carry this state so the
+        # coordinator can distinguish healthy CPU-bound work from a silent
+        # client when deciding whether a round deadline has actually expired.
+        self.status = "TRAINING"
         result = self._train_with_timeout(round_id, global_params, config)
         if result is None:
             self.status = "FAILED"

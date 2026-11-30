@@ -2,6 +2,7 @@
 
 import time
 
+from apps.coordinator.network import server
 from apps.coordinator.network.server import CoordinatorState
 
 
@@ -92,3 +93,58 @@ def test_timeout_defers_aggregation_while_valid_update_is_inflight():
     assert state.wait_until_done(timeout=1.0)
     assert state.round_history[0]["num_successful_clients"] == 3
     assert state.round_history[0].get("status") != "FAILED"
+
+
+def test_timeout_defers_aggregation_while_client_reports_training():
+    """CPU-bound training is healthy work, not a missing-client quorum loss."""
+    state = CoordinatorState(
+        min_clients=2,
+        num_rounds=1,
+        round_timeout_seconds=0.0,
+        heartbeat_timeout_seconds=60.0,
+        require_signatures=False,
+    )
+    assert state.register_client("client-1", {})
+    assert state.register_client("client-2", {})
+    with state.lock:
+        state.pending_updates["client-1"] = {
+            "client_id": "client-1",
+            "parameters": [[1.0]],
+            "num_examples": 1,
+            "metrics": {},
+        }
+        state.registered_clients["client-2"]["status"] = "TRAINING"
+        state.round_start_time = time.time() - 1.0
+
+    state.monitor_tick()
+
+    assert state.current_round == 1
+    assert state.round_history == []
+    assert state._round_active is True
+
+
+def test_expired_training_lease_cannot_block_timeout(monkeypatch):
+    """A client cannot indefinitely defer a round by claiming TRAINING."""
+    monkeypatch.setattr(server, "MAX_TRAINING_LEASE_SECONDS", 0.0)
+    state = CoordinatorState(
+        min_clients=2,
+        num_rounds=1,
+        round_timeout_seconds=0.0,
+        heartbeat_timeout_seconds=60.0,
+        require_signatures=False,
+    )
+    assert state.register_client("client-1", {})
+    assert state.register_client("client-2", {})
+    state.heartbeat("client-2", "TRAINING")
+    with state.lock:
+        state.pending_updates["client-1"] = {
+            "client_id": "client-1",
+            "parameters": [[1.0]],
+            "num_examples": 1,
+            "metrics": {},
+        }
+        state.round_start_time = time.time() - 1.0
+
+    state.monitor_tick()
+
+    assert state.round_history[0]["status"] == "FAILED"

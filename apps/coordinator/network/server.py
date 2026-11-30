@@ -66,6 +66,9 @@ MAX_NUM_EXAMPLES = int(os.getenv("FL_MAX_NUM_EXAMPLES_PER_UPDATE", "1000000"))
 MAX_CLIENT_WEIGHT_SHARE = float(os.getenv("FL_MAX_CLIENT_WEIGHT_SHARE", "0.5"))
 # Maximum L2 norm of (client update - current global model). 0 disables clipping.
 MAX_UPDATE_NORM = float(os.getenv("FL_MAX_UPDATE_NORM", "0"))
+# A signed client may report TRAINING while it performs real local work. Keep
+# the lease bounded so an enrolled client cannot block a federation forever.
+MAX_TRAINING_LEASE_SECONDS = float(os.getenv("FL_MAX_TRAINING_LEASE_SECONDS", "300"))
 # Transient chain/storage failures are retried this many times before the submit
 # is reported as retryable (never recorded as a permanent rejection).
 CHAIN_CALL_MAX_RETRIES = int(os.getenv("FL_CHAIN_CALL_MAX_RETRIES", "5"))
@@ -416,6 +419,7 @@ class CoordinatorState:
                 # Re-registration after disconnect
                 self.registered_clients[cid]["status"] = "ONLINE"
                 self.registered_clients[cid]["last_heartbeat"] = time.time()
+                self.registered_clients[cid].pop("training_started_at", None)
                 if self.persistence:
                     self.persistence.heartbeat(cid)
                 logger.info("Client re-registered: %s", cid)
@@ -469,8 +473,16 @@ class CoordinatorState:
                 return None
             if self.registered_clients[cid].get("lifecycle") != "ACTIVE":
                 return None
-            self.registered_clients[cid]["last_heartbeat"] = time.time()
-            self.registered_clients[cid]["status"] = status if status != "OFFLINE" else "ONLINE"
+            now = time.time()
+            info = self.registered_clients[cid]
+            info["last_heartbeat"] = now
+            if status == "TRAINING":
+                if info.get("status") != "TRAINING":
+                    info["training_started_at"] = now
+                info["status"] = "TRAINING"
+            else:
+                info["status"] = status if status != "OFFLINE" else "ONLINE"
+                info.pop("training_started_at", None)
             return self.current_round
 
     # ------------------------------------------------------------------
@@ -946,12 +958,20 @@ class CoordinatorState:
                     )
                 )
             )
-            if round_deadline_reached and self._inflight_updates:
+            training_clients = [
+                cid
+                for cid, info in self.registered_clients.items()
+                if info.get("lifecycle") == "ACTIVE"
+                and info.get("status") == "TRAINING"
+                and now - float(info.get("training_started_at", now)) < MAX_TRAINING_LEASE_SECONDS
+            ]
+            if round_deadline_reached and (self._inflight_updates or training_clients):
                 logger.info(
-                    "Round %d deadline reached with %d update(s) in durable processing; "
-                    "deferring timeout aggregation",
+                    "Round %d deadline reached with %d update(s) in durable processing and "
+                    "%d client(s) actively training; deferring timeout aggregation",
                     self.current_round,
                     len(self._inflight_updates),
+                    len(training_clients),
                 )
             elif round_deadline_reached:
                 logger.warning(

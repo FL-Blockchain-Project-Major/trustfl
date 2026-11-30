@@ -159,6 +159,46 @@ class TestDistributedClientAgent:
         assert time.monotonic() - training_started >= 0.25
         assert heartbeat.call_count >= 1
 
+    def test_training_heartbeat_reports_training_state(self):
+        """Coordinator can distinguish live training from a disconnected client."""
+        observed_statuses = []
+
+        def slow_train(*_args):
+            time.sleep(0.25)
+            return [[0.1]], 1, {}
+
+        agent = DistributedClientAgent(
+            client_id="training-state-client",
+            coordinator_url="http://127.0.0.1:8100",
+            train_fn=slow_train,
+            poll_interval=0.1,
+            training_timeout_seconds=1.0,
+            identity=ClientIdentity.generate("training-state-client"),
+        )
+
+        def post(path, payload):
+            if path == "/heartbeat":
+                observed_statuses.append(payload["status"])
+            return {"accepted": True} if path == "/submit" else {}
+
+        with (
+            patch.object(agent, "_post", side_effect=post),
+            patch.object(agent, "_get_status", return_value={"status": "ROUND_ACTIVE"}),
+            patch.object(
+                agent,
+                "_get_round_instructions",
+                return_value={
+                    "is_active": True,
+                    "round_id": 1,
+                    "global_parameters": [],
+                    "config": {"model_version": "initial"},
+                },
+            ),
+        ):
+            assert agent.step()
+
+        assert "TRAINING" in observed_statuses
+
     def test_production_rejects_plain_http(self, monkeypatch):
         """In production environment, non-loopback plain HTTP must be rejected."""
         monkeypatch.setenv("ENVIRONMENT", "production")
