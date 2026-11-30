@@ -211,6 +211,8 @@ class TestCIEnvFileGeneration:
             "FL_MAX_UPDATE_NORM=1.0",
             "FL_LOCAL_EPOCHS=1",
             "FL_MAX_SAMPLES=50",
+            "FL_YOLO_IMAGE_SIZE=64",
+            "FL_YOLO_BATCH_SIZE=2",
             "FL_POLL_INTERVAL_SECONDS=3.0",
             "COORDINATOR_REQUIRE_SIGNATURES=true",
             "COORDINATOR_INSECURE_DEV_AUTH=true",

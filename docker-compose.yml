@@ -234,6 +234,8 @@ services:
       - FL_DATASET_DIR=/data/dataset
       - FL_LOCAL_EPOCHS=${FL_LOCAL_EPOCHS:-1}
       - FL_MAX_SAMPLES=${FL_MAX_SAMPLES:-50}
+      - FL_YOLO_IMAGE_SIZE=${FL_YOLO_IMAGE_SIZE:-320}
+      - FL_YOLO_BATCH_SIZE=${FL_YOLO_BATCH_SIZE:-4}
       - FL_POLL_INTERVAL_SECONDS=${FL_POLL_INTERVAL_SECONDS:-3.0}
     volumes:
       - client_keys:/var/lib/trustfl/keys

@@ -360,6 +360,11 @@ jobs:
           export FL_NUM_ROUNDS=3
           export FL_MAX_CLIENT_WEIGHT_SHARE=0.5
           export FL_MAX_UPDATE_NORM=1.0
+          # Exercise the real Ultralytics path at a CI-sized resolution. The
+          # production Compose default remains 320; 64 keeps three actual YOLO
+          # clients and three signed rounds within the E2E job budget.
+          export FL_YOLO_IMAGE_SIZE=64
+          export FL_YOLO_BATCH_SIZE=2
           # Compose's generated client keys are intentionally ephemeral.  The
           # E2E lifecycle therefore uses the documented explicit dev-only
           # enrollment compatibility mode; production never inherits this.
@@ -603,6 +608,8 @@ jobs:
             'FL_MAX_UPDATE_NORM=1.0' \
             'FL_LOCAL_EPOCHS=1' \
             'FL_MAX_SAMPLES=50' \
+            'FL_YOLO_IMAGE_SIZE=64' \
+            'FL_YOLO_BATCH_SIZE=2' \
             'FL_POLL_INTERVAL_SECONDS=3.0' \
             'COORDINATOR_REQUIRE_SIGNATURES=true' \
             'COORDINATOR_INSECURE_DEV_AUTH=true' \
