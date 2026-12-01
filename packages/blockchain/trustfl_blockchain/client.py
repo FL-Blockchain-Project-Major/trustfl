@@ -48,6 +48,7 @@ class BlockchainClient:
         self.max_retries = max_retries
         self.finality_blocks = max(1, int(os.getenv("BLOCKCHAIN_FINALITY_BLOCKS", "1")))
         self.transaction_recorder = transaction_recorder
+        self._tx_lock = threading.RLock()
         self._nonce_lock = threading.Lock()
         self._next_nonce: int | None = None
         self._pending_transactions: dict[str, dict[str, Any]] = {}
@@ -86,23 +87,24 @@ class BlockchainClient:
         return False
 
     def _failover_rpc(self) -> bool:
-        if len(self._rpc_urls) <= 1:
+        with self._tx_lock:
+            if len(self._rpc_urls) <= 1:
+                return False
+            for offset in range(1, len(self._rpc_urls)):
+                idx = (self._rpc_index + offset) % len(self._rpc_urls)
+                candidate = self._rpc_urls[idx]
+                try:
+                    if self._bind_rpc(candidate):
+                        logger.warning(
+                            "Blockchain RPC failed over from %s to %s",
+                            self._rpc_urls[self._rpc_index],
+                            candidate,
+                        )
+                        self._rpc_index = idx
+                        return True
+                except Exception:
+                    continue
             return False
-        for offset in range(1, len(self._rpc_urls)):
-            idx = (self._rpc_index + offset) % len(self._rpc_urls)
-            candidate = self._rpc_urls[idx]
-            try:
-                if self._bind_rpc(candidate):
-                    logger.warning(
-                        "Blockchain RPC failed over from %s to %s",
-                        self._rpc_urls[self._rpc_index],
-                        candidate,
-                    )
-                    self._rpc_index = idx
-                    return True
-            except Exception:
-                continue
-        return False
 
     def _send_tx_with_retry(
         self,
@@ -116,107 +118,109 @@ class BlockchainClient:
     ) -> bool:
         """Helper to send a transaction with retry logic and receipt handling."""
         entity_key = f"{contract_name}:{function_name}:{entity_type}:{entity_id}"
-        # Never re-broadcast an operation while a prior broadcast has an
-        # unknown receipt.  Reconciliation determines its outcome first.
-        if entity_key in self._pending_transactions:
-            self.reconcile_pending()
+        with self._tx_lock:
+            # Never re-broadcast an operation while a prior broadcast has an
+            # unknown receipt.  Reconciliation determines its outcome first.
             if entity_key in self._pending_transactions:
-                logger.warning("%s has an unresolved prior broadcast", error_context)
-                return False
-        for attempt in range(self.max_retries):
-            try:
-                with self._nonce_lock:
-                    if self._next_nonce is None:
-                        self._next_nonce = self.w3.eth.get_transaction_count(
-                            self.account.address, "pending"
+                self.reconcile_pending()
+                if entity_key in self._pending_transactions:
+                    logger.warning("%s has an unresolved prior broadcast", error_context)
+                    return False
+            for attempt in range(self.max_retries):
+                tx_hash = None
+                try:
+                    with self._nonce_lock:
+                        if self._next_nonce is None:
+                            self._next_nonce = self.w3.eth.get_transaction_count(
+                                self.account.address, "pending"
+                            )
+                        nonce = self._next_nonce
+                        tx = contract_func.build_transaction(
+                            {"from": self.account.address, "nonce": nonce}
                         )
-                    nonce = self._next_nonce
-                    tx = contract_func.build_transaction(
-                        {"from": self.account.address, "nonce": nonce}
-                    )
-                    signed_tx = self.account.sign_transaction(tx)
-                    tx_hash = self.w3.eth.send_raw_transaction(signed_tx.raw_transaction)
-                    self._next_nonce = nonce + 1
-                receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
-                self._wait_for_finality(receipt)
+                        signed_tx = self.account.sign_transaction(tx)
+                        tx_hash = self.w3.eth.send_raw_transaction(signed_tx.raw_transaction)
+                        self._next_nonce = nonce + 1
+                    receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
+                    self._wait_for_finality(receipt)
 
-                if receipt.status == 1:
+                    if receipt.status == 1:
+                        self._record_transaction(
+                            contract_name,
+                            function_name,
+                            entity_id,
+                            entity_type,
+                            tx_hash.hex(),
+                            "CONFIRMED",
+                            None,
+                        )
+                        logger.debug(f"{error_context} succeeded (tx: {tx_hash.hex()})")
+                        return True
+                    else:
+                        self._record_transaction(
+                            contract_name,
+                            function_name,
+                            entity_id,
+                            entity_type,
+                            tx_hash.hex(),
+                            "FAILED",
+                            "Transaction reverted on-chain",
+                        )
+                        logger.error(f"{error_context} failed on-chain (tx: {tx_hash.hex()})")
+                        # If it failed on-chain (reverted), retrying exactly won't help unless state changes
+                        return False
+
+                except ContractLogicError as e:
                     self._record_transaction(
                         contract_name,
                         function_name,
                         entity_id,
                         entity_type,
-                        tx_hash.hex(),
-                        "CONFIRMED",
                         None,
-                    )
-                    logger.debug(f"{error_context} succeeded (tx: {tx_hash.hex()})")
-                    return True
-                else:
-                    self._record_transaction(
-                        contract_name,
-                        function_name,
-                        entity_id,
-                        entity_type,
-                        tx_hash.hex(),
                         "FAILED",
-                        "Transaction reverted on-chain",
+                        str(e),
                     )
-                    logger.error(f"{error_context} failed on-chain (tx: {tx_hash.hex()})")
-                    # If it failed on-chain (reverted), retrying exactly won't help unless state changes
+                    logger.error(f"{error_context} reverted: {e}")
                     return False
+                except Exception as e:
+                    logger.warning(f"{error_context} exception on attempt {attempt + 1}: {e}")
+                    if tx_hash is not None:
+                        self._pending_transactions[entity_key] = {
+                            "tx_hash": tx_hash.hex(),
+                            "contract_name": contract_name,
+                            "function_name": function_name,
+                            "entity_id": entity_id,
+                            "entity_type": entity_type,
+                        }
+                        self._record_transaction(
+                            contract_name,
+                            function_name,
+                            entity_id,
+                            entity_type,
+                            tx_hash.hex(),
+                            "PENDING",
+                            f"Receipt unavailable: {e}",
+                        )
+                        logger.error(
+                            "%s broadcast succeeded but confirmation is uncertain", error_context
+                        )
+                        return False
+                    with self._nonce_lock:
+                        self._next_nonce = None
+                    self._failover_rpc()
+                    time.sleep(1)
 
-            except ContractLogicError as e:
-                self._record_transaction(
-                    contract_name,
-                    function_name,
-                    entity_id,
-                    entity_type,
-                    None,
-                    "FAILED",
-                    str(e),
-                )
-                logger.error(f"{error_context} reverted: {e}")
-                return False
-            except Exception as e:
-                logger.warning(f"{error_context} exception on attempt {attempt + 1}: {e}")
-                if "tx_hash" in locals():
-                    self._pending_transactions[entity_key] = {
-                        "tx_hash": tx_hash.hex(),
-                        "contract_name": contract_name,
-                        "function_name": function_name,
-                        "entity_id": entity_id,
-                        "entity_type": entity_type,
-                    }
-                    self._record_transaction(
-                        contract_name,
-                        function_name,
-                        entity_id,
-                        entity_type,
-                        tx_hash.hex(),
-                        "PENDING",
-                        f"Receipt unavailable: {e}",
-                    )
-                    logger.error(
-                        "%s broadcast succeeded but confirmation is uncertain", error_context
-                    )
-                    return False
-                with self._nonce_lock:
-                    self._next_nonce = None
-                self._failover_rpc()
-                time.sleep(1)
-
-        logger.error(f"{error_context} failed after {self.max_retries} attempts")
-        self._record_transaction(
-            contract_name,
-            function_name,
-            entity_id,
-            entity_type,
-            None,
-            "FAILED",
-            f"Failed after {self.max_retries} attempts",
-        )
-        return False
+            logger.error(f"{error_context} failed after {self.max_retries} attempts")
+            self._record_transaction(
+                contract_name,
+                function_name,
+                entity_id,
+                entity_type,
+                None,
+                "FAILED",
+                f"Failed after {self.max_retries} attempts",
+            )
+            return False
 
     def _wait_for_finality(self, receipt) -> None:
         required_block = getattr(receipt, "blockNumber", None)
@@ -237,25 +241,46 @@ class BlockchainClient:
         safe to retry with a new nonce.
         """
         resolved: dict[str, str] = {}
-        for key, event in list(self._pending_transactions.items()):
-            try:
-                receipt = self.w3.eth.get_transaction_receipt(event["tx_hash"])
-                self._wait_for_finality(receipt)
-            except Exception:
-                continue
-            status = "CONFIRMED" if receipt.status == 1 else "FAILED"
-            self._record_transaction(
-                event["contract_name"],
-                event["function_name"],
-                event["entity_id"],
-                event["entity_type"],
-                event["tx_hash"],
-                status,
-                None if status == "CONFIRMED" else "Transaction reverted on-chain",
-            )
-            del self._pending_transactions[key]
-            resolved[key] = status
+        with self._tx_lock:
+            for key, event in list(self._pending_transactions.items()):
+                try:
+                    receipt = self.w3.eth.get_transaction_receipt(event["tx_hash"])
+                    self._wait_for_finality(receipt)
+                except Exception:
+                    continue
+                status = "CONFIRMED" if receipt.status == 1 else "FAILED"
+                self._record_transaction(
+                    event["contract_name"],
+                    event["function_name"],
+                    event["entity_id"],
+                    event["entity_type"],
+                    event["tx_hash"],
+                    status,
+                    None if status == "CONFIRMED" else "Transaction reverted on-chain",
+                )
+                del self._pending_transactions[key]
+                resolved[key] = status
         return resolved
+
+    def has_pending_operation(
+        self,
+        contract_name: str,
+        function_name: str,
+        entity_type: str | None,
+        entity_id: str | None,
+    ) -> bool:
+        """Return True if a prior broadcast for this operation still lacks a confirmed receipt."""
+        entity_key = f"{contract_name}:{function_name}:{entity_type}:{entity_id}"
+        with self._tx_lock:
+            if entity_key in self._pending_transactions:
+                self.reconcile_pending()
+            return entity_key in self._pending_transactions
+
+    def is_update_submitted(self, update_id: str) -> bool:
+        """Return True when the update exists on-chain (status != None)."""
+        with self._tx_lock:
+            existing = self.update_registry.functions.getUpdate(update_id).call()
+            return int(existing[4]) != 0
 
     def _record_transaction(
         self,
@@ -285,131 +310,164 @@ class BlockchainClient:
 
     def register_client(self, client_id: str, pubkey: str) -> bool:
         """Register a new client."""
-        existing = self.client_registry.functions.getClient(client_id).call()
-        if existing[1]:
-            return True
-        logger.info(f"Registering client {client_id} on-chain...")
-        return self._send_tx_with_retry(
-            self.client_registry.functions.registerClient(client_id, pubkey),
-            f"register_client({client_id})",
-            contract_name="ClientRegistry",
-            function_name="registerClient",
-            entity_id=client_id,
-            entity_type="client",
-        )
+        with self._tx_lock:
+            existing = self.client_registry.functions.getClient(client_id).call()
+            if existing[1]:
+                return True
+            logger.info(f"Registering client {client_id} on-chain...")
+            return self._send_tx_with_retry(
+                self.client_registry.functions.registerClient(client_id, pubkey),
+                f"register_client({client_id})",
+                contract_name="ClientRegistry",
+                function_name="registerClient",
+                entity_id=client_id,
+                entity_type="client",
+            )
 
     def create_round(self, round_id: int, global_model_version: str) -> bool:
         """Create a new training round."""
-        existing = self.round_registry.functions.getRound(round_id).call()
-        if int(existing[2]) != 0:
-            return True
-        logger.info(f"Creating round {round_id} on-chain...")
-        return self._send_tx_with_retry(
-            self.round_registry.functions.createRound(round_id, global_model_version),
-            f"create_round({round_id})",
-            contract_name="TrainingRoundRegistry",
-            function_name="createRound",
-            entity_id=str(round_id),
-            entity_type="round",
-        )
+        with self._tx_lock:
+            existing = self.round_registry.functions.getRound(round_id).call()
+            if int(existing[2]) != 0:
+                return True
+            logger.info(f"Creating round {round_id} on-chain...")
+            return self._send_tx_with_retry(
+                self.round_registry.functions.createRound(round_id, global_model_version),
+                f"create_round({round_id})",
+                contract_name="TrainingRoundRegistry",
+                function_name="createRound",
+                entity_id=str(round_id),
+                entity_type="round",
+            )
 
     def activate_round(self, round_id: int) -> bool:
         """Activate a training round."""
-        existing = self.round_registry.functions.getRound(round_id).call()
-        status = int(existing[2])
-        if status == 2:  # Active
-            return True
-        if status != 1:  # Created
-            logger.error(
-                "Cannot activate round %d with on-chain status %d",
-                round_id,
-                status,
+        with self._tx_lock:
+            if "TrainingRoundRegistry:createRound:round:" + str(round_id) in self._pending_transactions:
+                self.reconcile_pending()
+            existing = self.round_registry.functions.getRound(round_id).call()
+            status = int(existing[2])
+            if status == 2:  # Active
+                return True
+            if status != 1:  # Created
+                logger.error(
+                    "Cannot activate round %d with on-chain status %d",
+                    round_id,
+                    status,
+                )
+                return False
+            logger.info(f"Activating round {round_id} on-chain...")
+            return self._send_tx_with_retry(
+                self.round_registry.functions.activateRound(round_id),
+                f"activate_round({round_id})",
+                contract_name="TrainingRoundRegistry",
+                function_name="activateRound",
+                entity_id=str(round_id),
+                entity_type="round",
             )
-            return False
-        logger.info(f"Activating round {round_id} on-chain...")
-        return self._send_tx_with_retry(
-            self.round_registry.functions.activateRound(round_id),
-            f"activate_round({round_id})",
-            contract_name="TrainingRoundRegistry",
-            function_name="activateRound",
-            entity_id=str(round_id),
-            entity_type="round",
-        )
 
     def finalize_round(self, round_id: int, new_global_model_version: str) -> bool:
         """Finalize a training round with new global model hash."""
-        existing = self.round_registry.functions.getRound(round_id).call()
-        status = int(existing[2])
-        if status == 3:
-            return existing[1] == new_global_model_version
-        if status != 2:
-            logger.error("Cannot finalize round %d with on-chain status %d", round_id, status)
-            return False
-        logger.info(f"Finalizing round {round_id} on-chain...")
-        return self._send_tx_with_retry(
-            self.round_registry.functions.finalizeRound(round_id, new_global_model_version),
-            f"finalize_round({round_id})",
-            contract_name="TrainingRoundRegistry",
-            function_name="finalizeRound",
-            entity_id=str(round_id),
-            entity_type="round",
-        )
+        with self._tx_lock:
+            existing = self.round_registry.functions.getRound(round_id).call()
+            status = int(existing[2])
+            if status == 3:
+                return existing[1] == new_global_model_version
+            if status != 2:
+                logger.error("Cannot finalize round %d with on-chain status %d", round_id, status)
+                return False
+            logger.info(f"Finalizing round {round_id} on-chain...")
+            return self._send_tx_with_retry(
+                self.round_registry.functions.finalizeRound(round_id, new_global_model_version),
+                f"finalize_round({round_id})",
+                contract_name="TrainingRoundRegistry",
+                function_name="finalizeRound",
+                entity_id=str(round_id),
+                entity_type="round",
+            )
 
     def submit_update(
         self, update_id: str, round_id: int, client_id: str, artifact_hash: str, nonce: str
     ) -> bool:
         """Submit a signed update metadata to the registry."""
-        existing = self.update_registry.functions.getUpdate(update_id).call()
-        if existing[4] != 0:
-            return True
-        logger.info(
-            f"Submitting update {update_id} from {client_id} for round {round_id} on-chain..."
-        )
-        return self._send_tx_with_retry(
-            self.update_registry.functions.submitUpdate(
-                update_id, round_id, client_id, artifact_hash, nonce
-            ),
-            f"submit_update({update_id})",
-            contract_name="UpdateRegistry",
-            function_name="submitUpdate",
-            entity_id=update_id,
-            entity_type="update",
-        )
+        with self._tx_lock:
+            if f"UpdateRegistry:submitUpdate:update:{update_id}" in self._pending_transactions:
+                self.reconcile_pending()
+            existing = self.update_registry.functions.getUpdate(update_id).call()
+            if int(existing[4]) != 0:
+                return True
+            logger.info(
+                f"Submitting update {update_id} from {client_id} for round {round_id} on-chain..."
+            )
+            return self._send_tx_with_retry(
+                self.update_registry.functions.submitUpdate(
+                    update_id, round_id, client_id, artifact_hash, nonce
+                ),
+                f"submit_update({update_id})",
+                contract_name="UpdateRegistry",
+                function_name="submitUpdate",
+                entity_id=update_id,
+                entity_type="update",
+            )
 
     def mark_verification_state(
         self, update_id: str, is_valid: bool, reason_code: str | None = None
     ) -> bool:
         """Mark an update as verified or rejected."""
-        existing = self.update_registry.functions.getUpdate(update_id).call()
-        if existing[4] in (2, 4):
-            return existing[4] == 2 if is_valid else existing[4] == 4
-        state_str = "Verified" if is_valid else "Rejected"
-        logger.info(f"Marking update {update_id} as {state_str} on-chain...")
-        operation = (
-            self.update_registry.functions.markRejected(update_id, reason_code or "UNSPECIFIED")
-            if not is_valid and reason_code
-            else self.update_registry.functions.markVerificationState(update_id, is_valid)
-        )
-        return self._send_tx_with_retry(
-            operation,
-            f"mark_verification_state({update_id})",
-            contract_name="UpdateRegistry",
-            function_name="markVerificationState",
-            entity_id=update_id,
-            entity_type="update",
-        )
+        with self._tx_lock:
+            if f"UpdateRegistry:submitUpdate:update:{update_id}" in self._pending_transactions:
+                self.reconcile_pending()
+            existing = self.update_registry.functions.getUpdate(update_id).call()
+            status = int(existing[4])
+            if status in (2, 3):  # Verified or Aggregated
+                return bool(is_valid)
+            if status == 4:  # Rejected
+                return not bool(is_valid)
+            if status != 1:  # Must be Submitted (1) before verification transition
+                logger.warning(
+                    "Cannot mark verification state for update %s with on-chain status %d (must be Submitted)",
+                    update_id,
+                    status,
+                )
+                return False
+            state_str = "Verified" if is_valid else "Rejected"
+            logger.info(f"Marking update {update_id} as {state_str} on-chain...")
+            operation = (
+                self.update_registry.functions.markRejected(update_id, reason_code or "UNSPECIFIED")
+                if not is_valid and reason_code
+                else self.update_registry.functions.markVerificationState(update_id, is_valid)
+            )
+            return self._send_tx_with_retry(
+                operation,
+                f"mark_verification_state({update_id})",
+                contract_name="UpdateRegistry",
+                function_name="markVerificationState",
+                entity_id=update_id,
+                entity_type="update",
+            )
 
     def record_aggregation(self, update_id: str) -> bool:
         """Record that an update was included in the final aggregation."""
-        existing = self.update_registry.functions.getUpdate(update_id).call()
-        if existing[4] == 3:
-            return True
-        logger.info(f"Recording aggregation for update {update_id} on-chain...")
-        return self._send_tx_with_retry(
-            self.update_registry.functions.recordAggregation(update_id),
-            f"record_aggregation({update_id})",
-            contract_name="UpdateRegistry",
-            function_name="recordAggregation",
-            entity_id=update_id,
-            entity_type="update",
-        )
+        with self._tx_lock:
+            if f"UpdateRegistry:markVerificationState:update:{update_id}" in self._pending_transactions:
+                self.reconcile_pending()
+            existing = self.update_registry.functions.getUpdate(update_id).call()
+            status = int(existing[4])
+            if status == 3:  # Aggregated
+                return True
+            if status != 2:  # Must be Verified (2) before aggregation
+                logger.warning(
+                    "Cannot record aggregation for update %s with on-chain status %d (must be Verified)",
+                    update_id,
+                    status,
+                )
+                return False
+            logger.info(f"Recording aggregation for update {update_id} on-chain...")
+            return self._send_tx_with_retry(
+                self.update_registry.functions.recordAggregation(update_id),
+                f"record_aggregation({update_id})",
+                contract_name="UpdateRegistry",
+                function_name="recordAggregation",
+                entity_id=update_id,
+                entity_type="update",
+            )

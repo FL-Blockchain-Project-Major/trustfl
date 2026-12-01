@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import http.client
 import ipaddress
 import json
 import logging
@@ -78,7 +79,7 @@ class DistributedClientAgent:
         max_retries: int = 3,
         retry_delay: float = 1.0,
         training_timeout_seconds: float = 300.0,
-        connection_timeout_seconds: float = 10.0,
+        connection_timeout_seconds: float = 60.0,
         federation_id: str = "fed-default",
         identity: ClientIdentity | None = None,
         identity_path: str | None = None,
@@ -146,6 +147,7 @@ class DistributedClientAgent:
 
         self.last_round_submitted: int = 0
         self.status = "IDLE"
+        self._cached_round_submission: dict[str, Any] | None = None
         # Number of consecutive status-poll failures that trigger an exit once
         # at least one round has been submitted.  When the coordinator shuts
         # down immediately after finishing, clients never see a DONE/ABORTED
@@ -251,17 +253,36 @@ class DistributedClientAgent:
 
         global_params = instructions.get("global_parameters", [])
         config = instructions.get("config", {})
+        model_version = str(config.get("model_version", "initial"))
 
-        # 3. Train with timeout.  Training heartbeats carry this state so the
-        # coordinator can distinguish healthy CPU-bound work from a silent
-        # client when deciding whether a round deadline has actually expired.
-        self.status = "TRAINING"
-        result = self._train_with_timeout(round_id, global_params, config)
-        if result is None:
-            self.status = "FAILED"
-            return False
-
-        new_params, n_examples, metrics = result
+        cached = self._cached_round_submission
+        if (
+            cached is not None
+            and cached.get("round_id") == round_id
+            and cached.get("model_version") == model_version
+        ):
+            new_params = cached["params"]
+            n_examples = cached["n_examples"]
+            metrics = cached["metrics"]
+        else:
+            # 3. Train with timeout.  Training heartbeats carry this state so the
+            # coordinator can distinguish healthy CPU-bound work from a silent
+            # client when deciding whether a round deadline has actually expired.
+            self.status = "TRAINING"
+            result = self._train_with_timeout(round_id, global_params, config)
+            if result is None:
+                self.status = "FAILED"
+                return False
+            new_params, n_examples, metrics = result
+            self._cached_round_submission = {
+                "round_id": round_id,
+                "model_version": model_version,
+                "params": new_params,
+                "n_examples": n_examples,
+                "metrics": metrics,
+                "payload": None,
+                "signed_at": 0.0,
+            }
 
         # 4. Submit update
         submitted = self._submit_update(
@@ -269,11 +290,12 @@ class DistributedClientAgent:
             new_params,
             n_examples,
             metrics,
-            str(config.get("model_version", "initial")),
+            model_version,
         )
         if submitted:
+            self._cached_round_submission = None
             self.last_round_submitted = round_id
-            self.status = "IDLE"
+        self.status = "IDLE"
         return submitted
 
     def start_background_loop(self, wait_for_registration: bool = True) -> None:
@@ -336,47 +358,61 @@ class DistributedClientAgent:
         metrics: dict[str, float],
         model_version: str,
     ) -> bool:
-        from trustfl_zkp import field_from_text, generate_groth16_proof
+        cached = self._cached_round_submission
+        payload = None
+        if (
+            cached is not None
+            and cached.get("round_id") == round_id
+            and cached.get("model_version") == model_version
+            and cached.get("payload") is not None
+            and time.time() - float(cached.get("signed_at", 0.0)) < 30.0
+        ):
+            payload = cached["payload"]
+        else:
+            from trustfl_zkp import field_from_text, generate_groth16_proof
 
-        private_commitment = (
-            int.from_bytes(
-                hashlib.sha256(
-                    json.dumps(
-                        {"parameters": params, "num_examples": n_examples, "metrics": metrics},
-                        sort_keys=True,
-                        separators=(",", ":"),
-                    ).encode()
-                ).digest(),
-                "big",
+            private_commitment = (
+                int.from_bytes(
+                    hashlib.sha256(
+                        json.dumps(
+                            {"parameters": params, "num_examples": n_examples, "metrics": metrics},
+                            sort_keys=True,
+                            separators=(",", ":"),
+                        ).encode()
+                    ).digest(),
+                    "big",
+                )
+                % 21888242871839275222246405745257275088548364400416034343698204186575808495617
             )
-            % 21888242871839275222246405745257275088548364400416034343698204186575808495617
-        )
-        proof_result = generate_groth16_proof(
-            int(field_from_text(self.client_id)),
-            int(field_from_text(self.federation_id)),
-            round_id,
-            int(field_from_text(model_version)),
-            private_commitment,
-        )
-        signed_update = self.signer.sign(
-            round_id=round_id,
-            model_version=model_version,
-            parameters=params,
-            num_examples=n_examples,
-            metrics=metrics,
-            public_commitment=proof_result["publicCommitment"],
-        )
-        payload = {
-            "client_id": self.client_id,
-            "round_id": round_id,
-            "parameters": params,
-            "num_examples": n_examples,
-            "metrics": metrics,
-            "metadata": signed_update.metadata.to_dict(),
-            "signature": signed_update.signature_b64,
-            "proof": proof_result["proof"],
-            "public_signals": proof_result["publicSignals"],
-        }
+            proof_result = generate_groth16_proof(
+                int(field_from_text(self.client_id)),
+                int(field_from_text(self.federation_id)),
+                round_id,
+                int(field_from_text(model_version)),
+                private_commitment,
+            )
+            signed_update = self.signer.sign(
+                round_id=round_id,
+                model_version=model_version,
+                parameters=params,
+                num_examples=n_examples,
+                metrics=metrics,
+                public_commitment=proof_result["publicCommitment"],
+            )
+            payload = {
+                "client_id": self.client_id,
+                "round_id": round_id,
+                "parameters": params,
+                "num_examples": n_examples,
+                "metrics": metrics,
+                "metadata": signed_update.metadata.to_dict(),
+                "signature": signed_update.signature_b64,
+                "proof": proof_result["proof"],
+                "public_signals": proof_result["publicSignals"],
+            }
+            if cached is not None and cached.get("round_id") == round_id:
+                cached["payload"] = payload
+                cached["signed_at"] = time.time()
         resp = self._post("/submit", payload)
         return bool(resp and resp.get("accepted"))
 
@@ -449,30 +485,7 @@ class DistributedClientAgent:
         self, method: str, path: str, payload: dict[str, Any] | None
     ) -> dict[str, Any] | None:
         url = self.coordinator_url + path
-        data = json.dumps(payload).encode() if payload is not None else None
-        timestamp = str(int(time.time()))
-        nonce = uuid.uuid4().hex
-        proof = b"|".join(
-            (
-                b"trustfl-request-v1",
-                self.client_id.encode(),
-                method.encode(),
-                path.encode(),
-                timestamp.encode(),
-                nonce.encode(),
-            )
-        )
-        headers = {
-            "Content-Type": "application/json",
-            "X-TrustFL-Client-ID": self.client_id,
-            "X-TrustFL-Timestamp": timestamp,
-            "X-TrustFL-Nonce": nonce,
-            "X-TrustFL-Signature": base64.b64encode(self.identity.sign(proof)).decode(),
-        }
-        token = self.enrollment_token
-        if token:
-            headers["Authorization"] = f"Bearer {token}"
-
+        data = json.dumps(payload, separators=(",", ":")).encode() if payload is not None else None
         ssl_context = None
         if url.startswith("https://"):
             if self.ca_bundle:
@@ -480,14 +493,59 @@ class DistributedClientAgent:
             else:
                 ssl_context = ssl.create_default_context()
 
+        request_timeout = self.connection_timeout
+        if request_timeout >= 10.0 and (
+            path == "/submit" or path.startswith("/round/instructions/")
+        ):
+            request_timeout = max(request_timeout, 120.0)
+
         for attempt in range(self.max_retries):
+            # Generate a fresh request timestamp/nonce per attempt so retries never
+            # trigger coordinator request-replay rejection (401).
+            timestamp = str(int(time.time()))
+            nonce = uuid.uuid4().hex
+            proof = b"|".join(
+                (
+                    b"trustfl-request-v1",
+                    self.client_id.encode(),
+                    method.encode(),
+                    path.encode(),
+                    timestamp.encode(),
+                    nonce.encode(),
+                )
+            )
+            headers = {
+                "Content-Type": "application/json",
+                "X-TrustFL-Client-ID": self.client_id,
+                "X-TrustFL-Timestamp": timestamp,
+                "X-TrustFL-Nonce": nonce,
+                "X-TrustFL-Signature": base64.b64encode(self.identity.sign(proof)).decode(),
+            }
+            token = self.enrollment_token
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+
             try:
                 req = urllib.request.Request(url, data=data, headers=headers, method=method)
                 with urllib.request.urlopen(
-                    req, timeout=self.connection_timeout, context=ssl_context
+                    req, timeout=request_timeout, context=ssl_context
                 ) as resp:
                     return json.loads(resp.read())
-            except urllib.error.URLError as exc:
+            except urllib.error.HTTPError as exc:
+                logger.debug(
+                    "[%s] %s %s attempt %d HTTP %d: %s",
+                    self.client_id,
+                    method,
+                    path,
+                    attempt + 1,
+                    exc.code,
+                    exc,
+                )
+                if 400 <= exc.code < 500 and exc.code not in (408, 429):
+                    break
+                if attempt < self.max_retries - 1:
+                    time.sleep(self.retry_delay * (2**attempt))
+            except (urllib.error.URLError, TimeoutError, http.client.HTTPException, ConnectionError) as exc:
                 logger.debug(
                     "[%s] %s %s attempt %d failed: %s",
                     self.client_id,

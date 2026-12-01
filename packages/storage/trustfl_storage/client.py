@@ -1,6 +1,7 @@
 import hashlib
 import logging
 import os
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 
@@ -114,8 +115,10 @@ class IPFSStorageClient(StorageClient):
             raise ValueError("IPFS_MIN_REPLICAS must be at least 1")
         self.timeout = (
             float(os.getenv("IPFS_CONNECT_TIMEOUT_SECONDS", "5")),
-            float(os.getenv("IPFS_READ_TIMEOUT_SECONDS", "30")),
+            float(os.getenv("IPFS_READ_TIMEOUT_SECONDS", "120")),
         )
+        self.max_retries = max(1, int(os.getenv("IPFS_MAX_RETRIES", "3")))
+        self.retry_backoff_seconds = max(0.0, float(os.getenv("IPFS_RETRY_BACKOFF_SECONDS", "1.0")))
 
     def _endpoints(self) -> list[str]:
         seen: list[str] = []
@@ -123,6 +126,26 @@ class IPFSStorageClient(StorageClient):
             if url and url not in seen:
                 seen.append(url)
         return seen
+
+    def _post_with_retry(self, url: str, **kwargs):
+        last_exc: Exception | None = None
+        for attempt in range(self.max_retries):
+            try:
+                resp = requests.post(url, timeout=self.timeout, **kwargs)
+                resp.raise_for_status()
+                return resp
+            except requests.HTTPError as exc:
+                last_exc = exc
+                status = exc.response.status_code if exc.response is not None else None
+                # Do not retry client 4xx errors other than 408/429
+                if status is not None and 400 <= status < 500 and status not in (408, 429):
+                    raise
+            except requests.RequestException as exc:
+                last_exc = exc
+            if attempt < self.max_retries - 1 and self.retry_backoff_seconds > 0:
+                time.sleep(self.retry_backoff_seconds * (2**attempt))
+        assert last_exc is not None
+        raise last_exc
 
     def save_artifact(
         self,
@@ -142,13 +165,11 @@ class IPFSStorageClient(StorageClient):
         for endpoint in self._endpoints():
             try:
                 files = {"file": ("artifact.bin", data, "application/octet-stream")}
-                resp = requests.post(
+                resp = self._post_with_retry(
                     f"{endpoint}/api/v0/add",
                     params={"pin": pin_param},
                     files=files,
-                    timeout=self.timeout,
                 )
-                resp.raise_for_status()
                 cid = resp.json()["Hash"]
                 primary_used = endpoint
                 break
@@ -170,13 +191,11 @@ class IPFSStorageClient(StorageClient):
                 continue
             try:
                 files = {"file": ("artifact.bin", data, "application/octet-stream")}
-                rep_resp = requests.post(
+                rep_resp = self._post_with_retry(
                     f"{replica}/api/v0/add",
                     params={"pin": "true"},
                     files=files,
-                    timeout=self.timeout,
                 )
-                rep_resp.raise_for_status()
                 replica_cid = rep_resp.json().get("Hash")
                 if replica_cid != cid:
                     raise ValueError(
@@ -211,12 +230,10 @@ class IPFSStorageClient(StorageClient):
         last_exc: Exception | None = None
         for endpoint in self._endpoints():
             try:
-                resp = requests.post(
+                resp = self._post_with_retry(
                     f"{endpoint}/api/v0/cat",
                     params={"arg": cid},
-                    timeout=self.timeout,
                 )
-                resp.raise_for_status()
                 data = resp.content
                 actual_hash = compute_sha256(data)
                 if actual_hash != expected_hash:

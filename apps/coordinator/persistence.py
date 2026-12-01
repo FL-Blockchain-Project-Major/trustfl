@@ -256,27 +256,36 @@ class CoordinatorPersistence:
 
     def _enqueue_in_session(self, db, event: dict) -> None:
         key = str(event["idempotency_key"])
+        requested_status = str(event.get("status", "PENDING"))
         existing = (
             db.query(self.BlockchainOutbox)
             .filter(self.BlockchainOutbox.idempotency_key == key)
             .one_or_none()
         )
+        now = datetime.now(UTC)
         if existing is None:
-            now = datetime.now(UTC)
             db.add(
                 self.BlockchainOutbox(
                     id=str(event.get("id", key)),
                     idempotency_key=key,
                     event_type=str(event["event_type"]),
                     payload=json.dumps(event.get("payload", {}), sort_keys=True),
+                    status=requested_status,
                     next_attempt_at=now,
                     created_at=now,
                     updated_at=now,
                 )
             )
+        elif requested_status == "PROCESSING" and existing.status in ("PENDING", "RETRY"):
+            existing.status = "PROCESSING"
+            existing.updated_at = now
 
     def enqueue_blockchain_event(
-        self, event_type: str, idempotency_key: str, payload: dict
+        self,
+        event_type: str,
+        idempotency_key: str,
+        payload: dict,
+        status: str = "PENDING",
     ) -> None:
         with self._session() as db:
             self._enqueue_in_session(
@@ -286,6 +295,7 @@ class CoordinatorPersistence:
                     "event_type": event_type,
                     "idempotency_key": idempotency_key,
                     "payload": payload,
+                    "status": status,
                 },
             )
             db.commit()
@@ -315,9 +325,29 @@ class CoordinatorPersistence:
             ]
 
     def claim_blockchain_events(self, limit: int = 10) -> list[dict]:
-        """Claim due work so multiple coordinators do not process it concurrently."""
+        """Claim due work so multiple coordinators/threads do not process it concurrently.
+
+        Also enforces prerequisite ordering so UPDATE_VERIFICATION is never claimed
+        before the corresponding UPDATE_SUBMISSION has been marked SUBMITTED.
+        """
         with self._session() as db:
             now = datetime.now(UTC)
+            stale_cutoff = now - timedelta(
+                seconds=int(os.getenv("BLOCKCHAIN_OUTBOX_PROCESSING_TIMEOUT_SECONDS", "120"))
+            )
+            stale_rows = (
+                db.query(self.BlockchainOutbox)
+                .filter(
+                    self.BlockchainOutbox.status == "PROCESSING",
+                    self.BlockchainOutbox.updated_at <= stale_cutoff,
+                )
+                .all()
+            )
+            for stale in stale_rows:
+                stale.status = "RETRY"
+                stale.next_attempt_at = now
+                stale.updated_at = now
+
             rows = (
                 db.query(self.BlockchainOutbox)
                 .filter(
@@ -331,12 +361,25 @@ class CoordinatorPersistence:
             )
             result = []
             for row in rows:
+                payload = json.loads(row.payload)
+                if row.event_type == "UPDATE_VERIFICATION":
+                    uid = payload.get("update_id")
+                    if uid:
+                        sub_row = (
+                            db.query(self.BlockchainOutbox)
+                            .filter(self.BlockchainOutbox.idempotency_key == f"update:{uid}")
+                            .one_or_none()
+                        )
+                        if sub_row is not None and sub_row.status != "SUBMITTED":
+                            # Defer verification until submission has succeeded
+                            continue
                 row.status = "PROCESSING"
+                row.updated_at = now
                 result.append(
                     {
                         "id": row.id,
                         "event_type": row.event_type,
-                        "payload": json.loads(row.payload),
+                        "payload": payload,
                     }
                 )
             db.commit()
@@ -389,6 +432,30 @@ class CoordinatorPersistence:
                 )
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 self.mark_blockchain_retry(event["id"], str(exc))
+
+    def mark_update_verified(self, update_id: str) -> None:
+        """Mark a submitted update as VERIFIED after verification succeeds."""
+        with self._session() as db:
+            row = db.get(self.Update, update_id)
+            if row is not None and row.status == self.UpdateStatus.SUBMITTED:
+                row.status = self.UpdateStatus.VERIFIED
+                row.verified_at = datetime.now(UTC)
+                db.commit()
+
+    def rollback_unsubmitted_update(self, update_id: str) -> None:
+        """Remove an unconfirmed update and its outbox rows if chain submission never occurred."""
+        with self._session() as db:
+            for outbox_id in (f"outbox_proof_{update_id}", f"outbox_update_{update_id}"):
+                outbox_row = db.get(self.BlockchainOutbox, outbox_id)
+                if outbox_row is not None and outbox_row.status != "SUBMITTED":
+                    db.delete(outbox_row)
+            row = db.get(self.Update, update_id)
+            if row is not None and row.status == self.UpdateStatus.SUBMITTED:
+                db.delete(row)
+                artifact = db.get(self.ModelArtifact, update_id)
+                if artifact is not None:
+                    db.delete(artifact)
+            db.commit()
 
     def record_aggregation(self, update_id: str) -> None:
         """Mark a submitted/verified update as aggregated into the global model."""
@@ -477,6 +544,19 @@ class CoordinatorPersistence:
     def restore_state(self) -> dict:
         """Read durable coordinator state so restart does not recreate lifecycle rows."""
         with self._session() as db:
+            now = datetime.now(UTC)
+            in_flight_outbox = (
+                db.query(self.BlockchainOutbox)
+                .filter(self.BlockchainOutbox.status == "PROCESSING")
+                .all()
+            )
+            for row in in_flight_outbox:
+                row.status = "RETRY"
+                row.next_attempt_at = now
+                row.updated_at = now
+            if in_flight_outbox:
+                db.commit()
+
             rounds = (
                 db.query(self.Round)
                 .filter(self.Round.federation_id == self.federation_id)

@@ -32,6 +32,8 @@ class BlockchainTxService:
                 existing.status = status
             if error:
                 existing.error_message = error
+            elif status == "CONFIRMED":
+                existing.error_message = None
             if status == "CONFIRMED":
                 from datetime import datetime
 

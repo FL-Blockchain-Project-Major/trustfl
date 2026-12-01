@@ -289,6 +289,7 @@ class CoordinatorState:
         self.current_round: int = 0  # 0 = not started
         self.round_start_time: float | None = None
         self.global_parameters: list[list[float]] = []
+        self._global_model_version: str = INITIAL_MODEL_VERSION
 
         # cid → {"status": str, "last_heartbeat": float, "registered_at": float, "pubkey": str}
         self.registered_clients: dict[str, dict[str, Any]] = {}
@@ -300,6 +301,8 @@ class CoordinatorState:
         self._inflight_registrations: set[str] = set()
         self._aggregation_in_progress = False
         self._round_active = False
+        self._pending_round_start: tuple[int, str] | None = None
+        self._pending_commit: dict[str, Any] | None = None
 
         # History of completed rounds
         self.round_history: list[dict[str, Any]] = []
@@ -314,6 +317,7 @@ class CoordinatorState:
         self.aborted: bool = False
         self.abort_reason: str | None = None
         self._done_event = threading.Event()
+        self._monitor_wakeup = threading.Event()
         if self.persistence:
             try:
                 restored = self.persistence.restore_state()
@@ -326,6 +330,18 @@ class CoordinatorState:
                 if isinstance(recovery, dict):
                     self.global_parameters = recovery.get("global_parameters", [])
                     self.pending_updates = recovery.get("pending_updates", {})
+                    fin = recovery.get("finalization", {})
+                    if isinstance(fin, dict) and fin.get("pending"):
+                        self._finalization_pending = True
+                        self._finalization_attempts = int(fin.get("attempts", 0))
+                        self._next_finalization_retry = fin.get("next_retry_at")
+                        self._terminal_error = fin.get("terminal_error")
+                    pending_commit = recovery.get("pending_commit")
+                    if isinstance(pending_commit, dict):
+                        pending_commit["aggregated_uids"] = set(
+                            pending_commit.get("aggregated_uids", [])
+                        )
+                        self._pending_commit = pending_commit
                 artifact = restored.get("global_artifact")
                 if artifact and self.storage_client:
                     raw = self.storage_client.load_artifact(
@@ -335,8 +351,13 @@ class CoordinatorState:
                     if hash_parameters(restored_parameters) != artifact["model_version"]:
                         raise ValueError("stored global-model version does not match artifact")
                     self.global_parameters = restored_parameters
+                self._global_model_version = (
+                    hash_parameters(self.global_parameters)
+                    if self.global_parameters
+                    else INITIAL_MODEL_VERSION
+                )
                 if 0 < self.current_round <= self.num_rounds:
-                    self._round_active = True
+                    self._round_active = not self._finalization_pending
                     if self.require_signatures:
                         verifier_state = (
                             recovery.get("verifier", {}) if isinstance(recovery, dict) else {}
@@ -345,7 +366,10 @@ class CoordinatorState:
                             self.update_verifier.restore_state(verifier_state)
                         else:
                             self.update_verifier.set_round(
-                                self.current_round, set(INITIAL_MODEL_VERSIONS)
+                                self.current_round,
+                                {self._global_model_version}
+                                if self.global_parameters
+                                else set(INITIAL_MODEL_VERSIONS),
                             )
                 if self.current_round > self.num_rounds:
                     self._done_event.set()
@@ -453,10 +477,16 @@ class CoordinatorState:
             logger.info("Client registered: %s", cid)
             observability_metrics.inc("trustfl_client_registrations_total", {"result": "accepted"})
             if started_round:
-                self._start_round_durable(started_round, INITIAL_MODEL_VERSION)
-                with self.lock:
-                    self._round_active = True
-                    self.round_start_time = time.time()
+                if self._start_round_durable(started_round, INITIAL_MODEL_VERSION):
+                    with self.lock:
+                        self._pending_round_start = None
+                        self._round_active = True
+                        self.round_start_time = time.time()
+                else:
+                    with self.lock:
+                        self._pending_round_start = (started_round, INITIAL_MODEL_VERSION)
+                        self._round_active = False
+                    self._monitor_wakeup.set()
             return True
         finally:
             with self.lock:
@@ -500,19 +530,24 @@ class CoordinatorState:
                 and self.current_round <= self.num_rounds
                 and self._round_active
                 and not self._aggregation_in_progress
+                and not self._finalization_pending
                 and cid not in self.pending_updates
+                and cid not in self._inflight_updates
+            )
+            if self.global_parameters and not self._global_model_version:
+                self._global_model_version = hash_parameters(self.global_parameters)
+            model_version = (
+                self._global_model_version if self.global_parameters else INITIAL_MODEL_VERSION
             )
             return {
                 "is_active": is_active,
                 "round_id": self.current_round,
-                "global_parameters": self.global_parameters,
+                # Omit the 64MB global parameter payload on inactive polls to avoid
+                # redundant JSON serialization and network saturation.
+                "global_parameters": self.global_parameters if is_active else [],
                 "config": {
                     "round": self.current_round,
-                    "model_version": (
-                        hash_parameters(self.global_parameters)
-                        if self.global_parameters
-                        else "initial"
-                    ),
+                    "model_version": model_version,
                     "local_epochs": 1,
                 },
             }
@@ -532,8 +567,10 @@ class CoordinatorState:
         signature: str | None = None,
         proof: dict[str, Any] | None = None,
         public_signals: list[str] | None = None,
+        *,
+        defer_aggregation: bool = False,
     ) -> bool:
-        """Reserve under the lock, then perform all blocking I/O unlocked.
+        """Reserve under the lock, then perform all heavy validation and blocking I/O unlocked.
 
         A reservation prevents a duplicate client submission (or concurrent
         reuse of a nonce) from reaching storage or the chain twice.  The final
@@ -541,6 +578,12 @@ class CoordinatorState:
         """
         rejection: tuple[str, str, str, str] | None = None
         submit_started = time.perf_counter()
+        update_id = f"update_{cid}_{round_id}"
+        nonce = (
+            metadata.get("nonce")
+            if isinstance(metadata, dict) and metadata.get("nonce")
+            else f"nonce_{update_id}"
+        )
         with self.lock:
             if cid not in self.registered_clients:
                 logger.warning("Rejecting update from unknown client %s", cid)
@@ -557,7 +600,33 @@ class CoordinatorState:
             if cid in self.pending_updates or cid in self._inflight_updates:
                 logger.warning("Rejecting duplicate update from %s for round %d", cid, round_id)
                 return False
-            if not self._valid_update_parameters(parameters, num_examples, metrics):
+            if nonce in self._inflight_nonces:
+                rejection = (
+                    update_id,
+                    nonce,
+                    metadata.get("artifact_hash", "sha256:rejected")
+                    if isinstance(metadata, dict)
+                    else "sha256:rejected",
+                    "REUSED_NONCE",
+                )
+            else:
+                self._inflight_updates.add(cid)
+                self._inflight_nonces.add(nonce)
+            expected_shape_ref = self.global_parameters
+
+        if rejection:
+            self._audit_rejection(update_id, cid, round_id, *rejection[1:])
+            observability_metrics.inc("trustfl_updates_total", {"result": "rejected"})
+            observability_metrics.observe(
+                "trustfl_update_processing_seconds", time.perf_counter() - submit_started
+            )
+            return False
+
+        committed = False
+        try:
+            if not self._valid_update_parameters(
+                parameters, num_examples, metrics, reference_parameters=expected_shape_ref
+            ):
                 logger.warning("Rejecting malformed update from %s", cid)
                 return False
 
@@ -596,8 +665,6 @@ class CoordinatorState:
                     )
                     return False
 
-            update_id = f"update_{cid}_{round_id}"
-            nonce = metadata.get("nonce") if metadata else f"nonce_{update_id}"
             verified = False
             signed_update = None
             if self.require_signatures:
@@ -621,162 +688,203 @@ class CoordinatorState:
                 verification = self.update_verifier.verify(signed_update, cid, consume_nonce=False)
                 if not verification.ok:
                     logger.warning("Rejected update from %s: %s", cid, verification.status.value)
-                    rejection = (
+                    self._audit_rejection(
                         update_id,
+                        cid,
+                        round_id,
                         nonce,
                         metadata.get("artifact_hash", "sha256:rejected"),
                         verification.status.value,
                     )
-                else:
-                    verified = True
-            if rejection:
-                pass
-            elif nonce in self._inflight_nonces:
-                rejection = (
-                    update_id,
-                    nonce,
-                    metadata.get("artifact_hash", "sha256:rejected")
-                    if metadata
-                    else "sha256:rejected",
-                    "REUSED_NONCE",
-                )
-            else:
-                self._inflight_updates.add(cid)
-                self._inflight_nonces.add(nonce)
-        if rejection:
-            self._audit_rejection(update_id, cid, round_id, *rejection[1:])
-            observability_metrics.inc("trustfl_updates_total", {"result": "rejected"})
-            observability_metrics.observe(
-                "trustfl_update_processing_seconds", time.perf_counter() - submit_started
-            )
-            return False
-        try:
-            artifact_data = canonical_artifact_bytes(parameters, num_examples, metrics)
-            stored_artifact = (
-                self.storage_client.save_artifact(
-                    artifact_data, str(round_id), round_id, cid, update_id
-                )
-                if self.storage_client
-                else None
-            )
-            artifact_hash = (
-                stored_artifact.sha256_hash
-                if stored_artifact
-                else (metadata["artifact_hash"] if metadata else "0x_dummy_hash")
-            )
-            if (
-                metadata
-                and metadata.get("artifact_hash")
-                and stored_artifact
-                and metadata["artifact_hash"] != artifact_hash
-            ):
-                raise ValueError("ARTIFACT_HASH_MISMATCH")
-            if self.persistence:
-                events = [
-                    {
-                        "id": f"outbox_update_{update_id}",
-                        "idempotency_key": f"update:{update_id}",
-                        "event_type": "UPDATE_SUBMISSION",
-                        "payload": {
-                            "update_id": update_id,
-                            "round_id": round_id,
-                            "client_id": cid,
-                            "artifact_hash": artifact_hash,
-                            "nonce": nonce,
-                        },
-                    }
-                ]
-                if verified:
-                    events.append(
-                        {
-                            "id": f"outbox_proof_{update_id}",
-                            "idempotency_key": f"proof:{update_id}",
-                            "event_type": "UPDATE_VERIFICATION",
-                            "payload": {"update_id": update_id},
-                        }
+                    observability_metrics.inc("trustfl_updates_total", {"result": "rejected"})
+                    observability_metrics.observe(
+                        "trustfl_update_processing_seconds", time.perf_counter() - submit_started
                     )
-                self.persistence.record_update(
-                    update_id,
-                    cid,
-                    round_id,
-                    stored_artifact.uri if stored_artifact else None,
-                    artifact_hash,
-                    num_examples,
-                    metrics,
-                    nonce,
-                    verified,
-                    blockchain_events=events,
+                    return False
+                verified = True
+
+            try:
+                artifact_data = canonical_artifact_bytes(parameters, num_examples, metrics)
+                stored_artifact = (
+                    self.storage_client.save_artifact(
+                        artifact_data, str(round_id), round_id, cid, update_id
+                    )
+                    if self.storage_client
+                    else None
                 )
-            if self.blockchain_client:
-                self._chain_call_with_retry(
-                    "BLOCKCHAIN_SUBMIT_FAILED",
-                    self.blockchain_client.submit_update,
-                    update_id,
-                    round_id,
-                    cid,
-                    artifact_hash,
-                    nonce,
+                artifact_hash = (
+                    stored_artifact.sha256_hash
+                    if stored_artifact
+                    else (metadata["artifact_hash"] if metadata else "0x_dummy_hash")
                 )
+                if (
+                    metadata
+                    and metadata.get("artifact_hash")
+                    and stored_artifact
+                    and metadata["artifact_hash"] != artifact_hash
+                ):
+                    raise ValueError("ARTIFACT_HASH_MISMATCH")
+
+                outbox_status = "PROCESSING" if self.blockchain_client else "PENDING"
                 if self.persistence:
-                    self.persistence.mark_blockchain_processed(f"outbox_update_{update_id}")
-                if verified:
-                    self._chain_call_with_retry(
-                        "BLOCKCHAIN_VERIFICATION_FAILED",
-                        self.blockchain_client.mark_verification_state,
+                    events = [
+                        {
+                            "id": f"outbox_update_{update_id}",
+                            "idempotency_key": f"update:{update_id}",
+                            "event_type": "UPDATE_SUBMISSION",
+                            "status": outbox_status,
+                            "payload": {
+                                "update_id": update_id,
+                                "round_id": round_id,
+                                "client_id": cid,
+                                "artifact_hash": artifact_hash,
+                                "nonce": nonce,
+                            },
+                        }
+                    ]
+                    if verified:
+                        events.append(
+                            {
+                                "id": f"outbox_proof_{update_id}",
+                                "idempotency_key": f"proof:{update_id}",
+                                "event_type": "UPDATE_VERIFICATION",
+                                "status": outbox_status,
+                                "payload": {"update_id": update_id},
+                            }
+                        )
+                    self.persistence.record_update(
                         update_id,
-                        True,
+                        cid,
+                        round_id,
+                        stored_artifact.uri if stored_artifact else None,
+                        artifact_hash,
+                        num_examples,
+                        metrics,
+                        nonce,
+                        verified=verified and not self.blockchain_client,
+                        blockchain_events=events,
                     )
+                if self.blockchain_client:
+                    try:
+                        self._chain_call_with_retry(
+                            "BLOCKCHAIN_SUBMIT_FAILED",
+                            self.blockchain_client.submit_update,
+                            update_id,
+                            round_id,
+                            cid,
+                            artifact_hash,
+                            nonce,
+                        )
+                    except OSError as exc:
+                        if self.persistence:
+                            submitted_on_chain = self._is_update_submitted_or_pending(update_id)
+                            if submitted_on_chain:
+                                self.persistence.mark_blockchain_retry(
+                                    f"outbox_update_{update_id}", str(exc)
+                                )
+                                if verified:
+                                    self.persistence.mark_blockchain_retry(
+                                        f"outbox_proof_{update_id}", str(exc)
+                                    )
+                            elif hasattr(self.persistence, "rollback_unsubmitted_update"):
+                                self.persistence.rollback_unsubmitted_update(update_id)
+                        raise
                     if self.persistence:
-                        self.persistence.mark_blockchain_processed(f"outbox_proof_{update_id}")
-        except OSError as exc:
-            # Infrastructure problem (chain RPC, storage, DB). The update itself was
-            # not judged invalid, so do NOT write a terminal rejection: release the
-            # reservation and let the client resubmit (chain calls are idempotent).
-            logger.warning(
-                "Transient failure handling update %s (%s); client may resubmit", update_id, exc
-            )
+                        self.persistence.mark_blockchain_processed(f"outbox_update_{update_id}")
+                    if verified:
+                        try:
+                            self._chain_call_with_retry(
+                                "BLOCKCHAIN_VERIFICATION_FAILED",
+                                self.blockchain_client.mark_verification_state,
+                                update_id,
+                                True,
+                            )
+                        except OSError as exc:
+                            if self.persistence:
+                                self.persistence.mark_blockchain_retry(
+                                    f"outbox_proof_{update_id}", str(exc)
+                                )
+                            raise
+                        if self.persistence:
+                            self.persistence.mark_blockchain_processed(f"outbox_proof_{update_id}")
+                            if hasattr(self.persistence, "mark_update_verified"):
+                                self.persistence.mark_update_verified(update_id)
+            except OSError as exc:
+                # Infrastructure problem (chain RPC, storage, DB). The update itself was
+                # not judged invalid, so do NOT write a terminal rejection and do NOT
+                # report acceptance: release the reservation and let the client resubmit.
+                logger.warning(
+                    "Transient failure handling update %s (%s); client may resubmit", update_id, exc
+                )
+                observability_metrics.inc("trustfl_updates_total", {"result": "transient_error"})
+                observability_metrics.observe(
+                    "trustfl_update_processing_seconds", time.perf_counter() - submit_started
+                )
+                return False
+            except (TypeError, ValueError) as exc:
+                reason = str(exc) if str(exc).isupper() else "DURABLE_WRITE_FAILED"
+                self._audit_rejection(update_id, cid, round_id, nonce, "sha256:rejected", reason)
+                return False
+
             with self.lock:
+                if self.current_round != round_id or not self._round_active or cid in self.pending_updates:
+                    return False
+                if signed_update and not self.update_verifier.consume_nonce(signed_update):
+                    return False
+                self.pending_updates[cid] = {
+                    "client_id": cid,
+                    "parameters": parameters,
+                    "num_examples": num_examples,
+                    "metrics": metrics,
+                    "update_id": update_id,
+                    "artifact_uri": stored_artifact.uri if stored_artifact else None,
+                    "artifact_hash": artifact_hash,
+                }
                 self._inflight_updates.discard(cid)
                 self._inflight_nonces.discard(nonce)
+                committed = True
+                self._save_recovery_locked()
+                should_aggregate = (
+                    set(self.pending_updates.keys()) >= set(self.active_clients)
+                    and len(self.pending_updates) >= self.min_clients
+                )
             observability_metrics.inc("trustfl_updates_total", {"result": "accepted"})
             observability_metrics.observe(
                 "trustfl_update_processing_seconds", time.perf_counter() - submit_started
             )
+            if should_aggregate:
+                if defer_aggregation:
+                    self._monitor_wakeup.set()
+                else:
+                    self._aggregate_round(timed_out=False)
             return True
-        except (TypeError, ValueError) as exc:
-            reason = str(exc) if str(exc).isupper() else "DURABLE_WRITE_FAILED"
-            self._audit_rejection(update_id, cid, round_id, nonce, "sha256:rejected", reason)
-            with self.lock:
-                self._inflight_updates.discard(cid)
-                self._inflight_nonces.discard(nonce)
-            return False
-        with self.lock:
-            if self.current_round != round_id or cid in self.pending_updates:
-                self._inflight_updates.discard(cid)
-                self._inflight_nonces.discard(nonce)
-                return False
-            if signed_update and not self.update_verifier.consume_nonce(signed_update):
-                self._inflight_updates.discard(cid)
-                self._inflight_nonces.discard(nonce)
-                return False
-            self.pending_updates[cid] = {
-                "client_id": cid,
-                "parameters": parameters,
-                "num_examples": num_examples,
-                "metrics": metrics,
-                "update_id": update_id,
-                "artifact_uri": stored_artifact.uri if stored_artifact else None,
-                "artifact_hash": artifact_hash,
-            }
-            self._inflight_updates.discard(cid)
-            self._inflight_nonces.discard(nonce)
-            self._save_recovery_locked()
-            should_aggregate = set(self.pending_updates.keys()) >= set(self.active_clients)
-        if should_aggregate:
-            self._aggregate_round(timed_out=False)
-        return True
+        finally:
+            if not committed:
+                with self.lock:
+                    self._inflight_updates.discard(cid)
+                    self._inflight_nonces.discard(nonce)
 
-    def _valid_update_parameters(self, parameters: Any, num_examples: Any, metrics: Any) -> bool:
+    def _is_update_submitted_or_pending(self, update_id: str) -> bool:
+        if not self.blockchain_client:
+            return False
+        try:
+            if hasattr(self.blockchain_client, "has_pending_operation") and self.blockchain_client.has_pending_operation(
+                "UpdateRegistry", "submitUpdate", "update", update_id
+            ):
+                return True
+            if hasattr(self.blockchain_client, "is_update_submitted"):
+                return bool(self.blockchain_client.is_update_submitted(update_id))
+        except Exception:
+            return True
+        return False
+
+    def _valid_update_parameters(
+        self,
+        parameters: Any,
+        num_examples: Any,
+        metrics: Any,
+        reference_parameters: list[list[float]] | None = None,
+    ) -> bool:
         """Validate untrusted numerical data before storage, chain, or aggregation I/O."""
         if (
             not isinstance(num_examples, int)
@@ -803,12 +911,10 @@ class CoordinatorState:
         ):
             return False
         # Once a global model exists every submitted layer must match it exactly.
-        if self.global_parameters and (
-            len(parameters) != len(self.global_parameters)
-            or any(
-                len(layer) != len(expected)
-                for layer, expected in zip(parameters, self.global_parameters, strict=True)
-            )
+        ref = self.global_parameters if reference_parameters is None else reference_parameters
+        if ref and (
+            len(parameters) != len(ref)
+            or any(len(layer) != len(expected) for layer, expected in zip(parameters, ref, strict=True))
         ):
             return False
         return True
@@ -846,6 +952,12 @@ class CoordinatorState:
 
     def _save_recovery_locked(self) -> None:
         if self.persistence and self.current_round > 0:
+            pending_commit_payload = None
+            if self._pending_commit is not None:
+                pending_commit_payload = {
+                    **self._pending_commit,
+                    "aggregated_uids": sorted(self._pending_commit.get("aggregated_uids", set())),
+                }
             self.persistence.save_recovery_state(
                 self.current_round,
                 {
@@ -858,6 +970,7 @@ class CoordinatorState:
                         "next_retry_at": self._next_finalization_retry,
                         "terminal_error": self._terminal_error,
                     },
+                    "pending_commit": pending_commit_payload,
                 },
             )
 
@@ -918,7 +1031,7 @@ class CoordinatorState:
     # ------------------------------------------------------------------
 
     def monitor_tick(self) -> None:
-        """Called periodically. Evicts dead clients; triggers timeout aggregation."""
+        """Called periodically. Evicts dead clients; triggers aggregation & recovery."""
         if self.persistence and hasattr(self.persistence, "acquire_lease"):
             if not self.persistence.acquire_lease():
                 logger.error("Coordinator lease lost; fencing this instance")
@@ -926,6 +1039,8 @@ class CoordinatorState:
                     self._abort_locked("COORDINATOR_LEASE_LOST")
                 return
         self._process_blockchain_outbox()
+        pending_start: tuple[int, str] | None = None
+        aggregate_ready = False
         aggregate_timeout = False
         retry_finalize = False
         with self.lock:
@@ -939,6 +1054,19 @@ class CoordinatorState:
                     info["status"] = "OFFLINE"
                     logger.warning("Client %s marked OFFLINE (heartbeat timeout)", cid)
 
+            if self._pending_round_start is not None and not self._round_active:
+                pending_start = self._pending_round_start
+            else:
+                aggregate_ready = (
+                    0 < self.current_round <= self.num_rounds
+                    and self._round_active
+                    and not self._aggregation_in_progress
+                    and not self._finalization_pending
+                    and not self._inflight_updates
+                    and len(self.pending_updates) >= self.min_clients
+                    and set(self.pending_updates.keys()) >= set(self.active_clients)
+                )
+
             # Do not turn a valid update that is already being durably processed
             # into a quorum failure merely because that I/O crossed the round
             # deadline.  submit_update reserves the client before storage and
@@ -946,7 +1074,8 @@ class CoordinatorState:
             # Without this guard, the monitor can aggregate the earlier clients,
             # fail the round, and reject the reserved update as stale.
             round_deadline_reached = (
-                self.current_round > 0
+                not aggregate_ready
+                and self.current_round > 0
                 and self.current_round <= self.num_rounds
                 and self._round_active
                 and self.round_start_time is not None
@@ -986,7 +1115,18 @@ class CoordinatorState:
                 # Aggregation already succeeded; only reconcile its durable
                 # finalization.  Do not create a second history record.
                 retry_finalize = True
-        if aggregate_timeout:
+
+        if pending_start is not None:
+            rnd, ver = pending_start
+            if self._start_round_durable(rnd, ver):
+                with self.lock:
+                    if self._pending_round_start == pending_start and self.current_round == rnd:
+                        self._pending_round_start = None
+                        self._round_active = True
+                        self.round_start_time = time.time()
+        elif aggregate_ready:
+            self._aggregate_round(timed_out=False)
+        elif aggregate_timeout:
             self._aggregate_round(timed_out=True)
         elif retry_finalize:
             self._retry_finalization()
@@ -1021,12 +1161,17 @@ class CoordinatorState:
     def _aggregate_round(self, timed_out: bool = False) -> None:
         """Snapshot under lock, aggregate/chain-finalize unlocked, then commit."""
         with self.lock:
-            if self._aggregation_in_progress or not (0 < self.current_round <= self.num_rounds):
+            if (
+                self._aggregation_in_progress
+                or self._finalization_pending
+                or not (0 < self.current_round <= self.num_rounds)
+            ):
                 return
             self._aggregation_in_progress = True
             self._round_active = False
             round_id = self.current_round
             updates = list(self.pending_updates.values())
+            ref_params = self.global_parameters
         if self.persistence:
             self.persistence.transition_round(
                 round_id,
@@ -1065,54 +1210,26 @@ class CoordinatorState:
             # summation is not associative). This ensures reproducible results regardless of
             # client submission order.
             updates.sort(key=lambda u: u.get("client_id", u.get("update_id", "")))
-            parameters = _fedavg(updates, self.global_parameters)
+            parameters = _fedavg(updates, ref_params)
+            model_version = hash_parameters(parameters)
             if self.persistence:
                 self.persistence.transition_round(round_id, {"AGGREGATING"}, "COMMITTING")
-            global_artifact = None
-            if self.storage_client:
-                global_artifact = self.storage_client.save_artifact(
-                    json.dumps(parameters, separators=(",", ":")).encode(),
-                    hash_parameters(parameters),
-                    round_id,
-                    None,
-                    None,
-                )
-                if self.persistence:
-                    self.persistence.record_global_model(
-                        round_id,
-                        global_artifact.uri,
-                        global_artifact.sha256_hash,
-                        hash_parameters(parameters),
-                    )
-            for update in updates:
-                uid = update.get("update_id")
-                if uid:
-                    if self.blockchain_client:
-                        self.blockchain_client.record_aggregation(uid)
-                    if self.persistence and hasattr(self.persistence, "record_aggregation"):
-                        self.persistence.record_aggregation(uid)
-            if self.persistence and hasattr(self.persistence, "complete_round"):
-                self.persistence.complete_round(round_id)
-            model_version = hash_parameters(parameters)
-            if self.persistence and self.blockchain_client:
-                self.persistence.enqueue_blockchain_event(
-                    "ROUND_COMMIT",
-                    f"round:{round_id}:commit:{model_version}",
-                    {"round_id": round_id, "model_version": model_version},
-                )
-            finalized = not self.blockchain_client or self.blockchain_client.finalize_round(
-                round_id, model_version
-            )
-            if finalized and self.persistence and self.blockchain_client:
-                self.persistence.mark_blockchain_processed(
-                    f"round:{round_id}:commit:{model_version}"
-                )
-            if finalized and self.persistence:
-                self.persistence.finalize_round(round_id)
+            commit_state: dict[str, Any] = {
+                "round_id": round_id,
+                "parameters": parameters,
+                "model_version": model_version,
+                "update_ids": [u["update_id"] for u in updates if u.get("update_id")],
+                "artifact_saved": False,
+                "aggregated_uids": set(),
+                "completed_recorded": False,
+                "finalized": False,
+            }
             with self.lock:
                 if self.current_round != round_id:
                     return
                 self.global_parameters = parameters
+                self._global_model_version = model_version
+                self._pending_commit = commit_state
                 self.round_history.append(
                     {
                         "round": round_id,
@@ -1121,97 +1238,190 @@ class CoordinatorState:
                         "metrics": _avg_metrics([u["metrics"] for u in updates]),
                     }
                 )
-                if not finalized:
-                    self.round_start_time = None
-                    self._finalization_attempts += 1
-                    self._finalization_pending = self._finalization_attempts < FINALIZE_MAX_RETRIES
-                    self._next_finalization_retry = time.time() + FINALIZE_RETRY_BASE_SECONDS * (
-                        2 ** (self._finalization_attempts - 1)
-                    )
-                    self._terminal_error = (
-                        None
-                        if self._finalization_pending
-                        else "blockchain finalization retry budget exhausted"
-                    )
-                    self._save_recovery_locked()
-                    return
-                if round_id >= self.num_rounds:
-                    self.pending_updates.clear()
-                    self.current_round += 1
-                    self._round_active = False
-                    self._done_event.set()
-                    self._save_recovery_locked()
-                    return
-                next_round = round_id + 1
-                model_version = hash_parameters(self.global_parameters)
-            self._start_round_durable(next_round, model_version)
+            self._commit_round_progress(commit_state)
+        except Exception as exc:
+            logger.exception("Round %d aggregation failed unexpectedly: %s", round_id, exc)
             with self.lock:
-                self.pending_updates.clear()
-                self.current_round = next_round
-                self.round_start_time = time.time()
-                if self.require_signatures:
-                    self.update_verifier.set_round(self.current_round, {model_version})
-                self._round_active = True
-                self._save_recovery_locked()
+                if self.current_round == round_id and self._pending_commit is not None:
+                    self._schedule_finalization_retry_locked()
         finally:
             with self.lock:
                 self._aggregation_in_progress = False
 
-    def _retry_finalization(self) -> None:
-        """Retry a previously aggregated finalization without holding state lock."""
-        with self.lock:
-            if not self._finalization_pending:
-                return
-            round_id, model_version = self.current_round, hash_parameters(self.global_parameters)
-        if self.persistence and self.blockchain_client:
-            self.persistence.enqueue_blockchain_event(
-                "ROUND_COMMIT",
-                f"round:{round_id}:commit:{model_version}",
-                {"round_id": round_id, "model_version": model_version},
-            )
-        succeeded = not self.blockchain_client or self.blockchain_client.finalize_round(
-            round_id, model_version
+    def _schedule_finalization_retry_locked(self) -> None:
+        self.round_start_time = None
+        self._finalization_attempts += 1
+        self._finalization_pending = self._finalization_attempts < FINALIZE_MAX_RETRIES
+        self._next_finalization_retry = time.time() + FINALIZE_RETRY_BASE_SECONDS * (
+            2 ** (self._finalization_attempts - 1)
         )
-        if succeeded and self.persistence and self.blockchain_client:
-            self.persistence.mark_blockchain_processed(f"round:{round_id}:commit:{model_version}")
-        if succeeded and self.persistence:
-            self.persistence.finalize_round(round_id)
-        if not succeeded:
-            with self.lock:
-                self._finalization_attempts += 1
-                self._finalization_pending = self._finalization_attempts < FINALIZE_MAX_RETRIES
-                self._next_finalization_retry = time.time() + FINALIZE_RETRY_BASE_SECONDS * (
-                    2 ** (self._finalization_attempts - 1)
+        self._terminal_error = (
+            None if self._finalization_pending else "blockchain finalization retry budget exhausted"
+        )
+        self._save_recovery_locked()
+
+    def _commit_round_progress(self, commit_state: dict[str, Any]) -> bool:
+        """Persist artifact, record aggregations, finalize round, and start next round."""
+        round_id = int(commit_state["round_id"])
+        parameters = commit_state["parameters"]
+        model_version = str(commit_state["model_version"])
+
+        if not commit_state.get("artifact_saved"):
+            if self.storage_client:
+                try:
+                    global_artifact = self.storage_client.save_artifact(
+                        json.dumps(parameters, separators=(",", ":")).encode(),
+                        model_version,
+                        round_id,
+                        None,
+                        None,
+                    )
+                except OSError as exc:
+                    logger.warning(
+                        "Global model artifact upload failed for round %d (%s); will retry",
+                        round_id,
+                        exc,
+                    )
+                    with self.lock:
+                        if self.current_round == round_id:
+                            self._schedule_finalization_retry_locked()
+                    return False
+                if self.persistence:
+                    self.persistence.record_global_model(
+                        round_id,
+                        global_artifact.uri,
+                        global_artifact.sha256_hash,
+                        model_version,
+                    )
+            commit_state["artifact_saved"] = True
+
+        aggregated_uids: set[str] = commit_state.setdefault("aggregated_uids", set())
+        for uid in commit_state.get("update_ids", []):
+            if uid in aggregated_uids:
+                continue
+            if self.blockchain_client:
+                try:
+                    self._chain_call_with_retry(
+                        "BLOCKCHAIN_AGGREGATION_FAILED",
+                        self.blockchain_client.record_aggregation,
+                        uid,
+                    )
+                except OSError as exc:
+                    logger.warning(
+                        "Recording aggregation for %s in round %d failed (%s); will retry",
+                        uid,
+                        round_id,
+                        exc,
+                    )
+                    with self.lock:
+                        if self.current_round == round_id:
+                            self._schedule_finalization_retry_locked()
+                    return False
+            if self.persistence and hasattr(self.persistence, "record_aggregation"):
+                self.persistence.record_aggregation(uid)
+            aggregated_uids.add(uid)
+
+        if not commit_state.get("completed_recorded"):
+            if self.persistence and hasattr(self.persistence, "complete_round"):
+                self.persistence.complete_round(round_id)
+            commit_state["completed_recorded"] = True
+
+        if not commit_state.get("finalized"):
+            event_key = f"round:{round_id}:commit:{model_version}"
+            if self.persistence and self.blockchain_client:
+                self.persistence.enqueue_blockchain_event(
+                    "ROUND_COMMIT",
+                    event_key,
+                    {"round_id": round_id, "model_version": model_version},
+                    status="PROCESSING",
                 )
-                if not self._finalization_pending:
-                    self._terminal_error = "blockchain finalization retry budget exhausted"
-                self._save_recovery_locked()
-            return
+            try:
+                finalized = not self.blockchain_client or self.blockchain_client.finalize_round(
+                    round_id, model_version
+                )
+            except OSError as exc:
+                logger.warning("Blockchain finalize_round(%d) failed (%s); will retry", round_id, exc)
+                finalized = False
+            if not finalized:
+                if self.persistence and self.blockchain_client:
+                    self.persistence.mark_blockchain_retry(event_key, "finalize_round failed")
+                with self.lock:
+                    if self.current_round == round_id:
+                        self._schedule_finalization_retry_locked()
+                return False
+            commit_state["finalized"] = True
+            if self.persistence and self.blockchain_client:
+                self.persistence.mark_blockchain_processed(event_key)
+            if self.persistence:
+                self.persistence.finalize_round(round_id)
 
         with self.lock:
+            if self.current_round != round_id:
+                return True
             self._finalization_pending = False
             self._finalization_attempts = 0
             self._next_finalization_retry = None
+            self._terminal_error = None
             if round_id >= self.num_rounds:
                 self.pending_updates.clear()
+                self._pending_commit = None
                 self.current_round += 1
                 self._round_active = False
                 self._done_event.set()
                 self._save_recovery_locked()
-                return
+                return True
             next_round = round_id + 1
-            next_model_version = hash_parameters(self.global_parameters)
+            next_model_version = (
+                self._global_model_version if self.global_parameters else INITIAL_MODEL_VERSION
+            )
 
-        self._start_round_durable(next_round, next_model_version)
+        if not self._start_round_durable(next_round, next_model_version):
+            with self.lock:
+                if self.current_round == round_id:
+                    self._schedule_finalization_retry_locked()
+            return False
 
         with self.lock:
             self.pending_updates.clear()
+            self._pending_commit = None
             self.current_round = next_round
             self.round_start_time = time.time()
             if self.require_signatures:
                 self.update_verifier.set_round(self.current_round, {next_model_version})
             self._round_active = True
             self._save_recovery_locked()
+        return True
+
+    def _retry_finalization(self) -> None:
+        """Retry a previously aggregated finalization/commit without holding state lock."""
+        with self.lock:
+            if not self._finalization_pending or self._aggregation_in_progress:
+                return
+            self._aggregation_in_progress = True
+            round_id = self.current_round
+            model_version = (
+                self._global_model_version
+                if self.global_parameters
+                else hash_parameters(self.global_parameters)
+            )
+            commit_state = self._pending_commit
+            if commit_state is None:
+                commit_state = {
+                    "round_id": round_id,
+                    "parameters": self.global_parameters,
+                    "model_version": model_version,
+                    "update_ids": [],
+                    "artifact_saved": True,
+                    "aggregated_uids": set(),
+                    "completed_recorded": True,
+                    "finalized": False,
+                }
+                self._pending_commit = commit_state
+        try:
+            self._commit_round_progress(commit_state)
+        finally:
+            with self.lock:
+                self._aggregation_in_progress = False
 
     def _start_next_round_if_ready_locked(self) -> None:
         """Start round 1 when enough clients have registered."""
@@ -1223,16 +1433,23 @@ class CoordinatorState:
 
             logger.info("Round 1 started with %d clients", len(self.active_clients))
 
-    def _start_round_durable(self, round_id: int, model_version: str) -> None:
+    def _start_round_durable(self, round_id: int, model_version: str) -> bool:
         """Persist the round before external blockchain side effects."""
         if self.persistence:
             try:
                 self.persistence.start_round(round_id, model_version)
             except (OSError, ValueError) as exc:
                 logger.error("Unable to persist round %d start: %s", round_id, exc)
-                return
+                return False
         if self.blockchain_client:
-            if not self.blockchain_client.create_round(round_id, model_version):
+            try:
+                self._chain_call_with_retry(
+                    f"BLOCKCHAIN_ROUND_{round_id}_CREATE_FAILED",
+                    self.blockchain_client.create_round,
+                    round_id,
+                    model_version,
+                )
+            except OSError:
                 logger.error("Blockchain round %d creation failed", round_id)
                 if self.persistence:
                     self.persistence.transition_round(
@@ -1241,8 +1458,14 @@ class CoordinatorState:
                         "RECOVERY_REQUIRED",
                         {"reason": "BLOCKCHAIN_ROUND_CREATE_FAILED"},
                     )
-                return
-            if not self.blockchain_client.activate_round(round_id):
+                return False
+            try:
+                self._chain_call_with_retry(
+                    f"BLOCKCHAIN_ROUND_{round_id}_ACTIVATE_FAILED",
+                    self.blockchain_client.activate_round,
+                    round_id,
+                )
+            except OSError:
                 logger.error("Blockchain round %d activation failed", round_id)
                 if self.persistence:
                     self.persistence.transition_round(
@@ -1251,7 +1474,13 @@ class CoordinatorState:
                         "RECOVERY_REQUIRED",
                         {"reason": "BLOCKCHAIN_ROUND_ACTIVATE_FAILED"},
                     )
-                return
+                return False
+            if self.persistence:
+                try:
+                    self.persistence.start_round(round_id, model_version)
+                except (OSError, ValueError):
+                    pass
+        return True
 
     def _aggregate_round_locked(self, timed_out: bool = False) -> None:
         """Run FedAvg over pending_updates and advance the round counter."""
@@ -1558,6 +1787,7 @@ class _Handler(BaseHTTPRequestHandler):
                 req.signature,
                 req.proof,
                 req.public_signals,
+                defer_aggregation=True,
             )
             resp = SubmitUpdateResponse(accepted=ok)
             self._respond_json(200, resp.__dict__)
@@ -1656,12 +1886,15 @@ class _Handler(BaseHTTPRequestHandler):
         return hmac.compare_digest(supplied, expected)
 
     def _respond_json(self, code: int, body: dict[str, Any]) -> None:
-        payload = json.dumps(body).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(payload)))
-        self.end_headers()
-        self.wfile.write(payload)
+        payload = json.dumps(body, separators=(",", ":")).encode()
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError):
+            logger.warning("Client closed connection before receiving %s %s response (%d)", self.command, self.path, code)
 
 
 # ---------------------------------------------------------------------------
@@ -1728,7 +1961,7 @@ class CoordinatorServer:
 
             def get_request(self):  # type: ignore[no-untyped-def]
                 sock, address = super().get_request()
-                sock.settimeout(float(os.getenv("COORDINATOR_CONNECTION_TIMEOUT_SECONDS", "10")))
+                sock.settimeout(float(os.getenv("COORDINATOR_CONNECTION_TIMEOUT_SECONDS", "120")))
                 return sock, address
 
         self._httpd = TimeoutThreadingHTTPServer((host, port), BoundHandler)
@@ -1768,7 +2001,9 @@ class CoordinatorServer:
         if getattr(self, "persistence", None) and hasattr(self.persistence, "release_lease"):
             self.persistence.release_lease()
         self._stop_event.set()
+        self.state._monitor_wakeup.set()
         self._httpd.shutdown()
+        self._httpd.server_close()
         if self._http_thread:
             self._http_thread.join(timeout=3)
         if self._monitor_thread:
@@ -1789,4 +2024,5 @@ class CoordinatorServer:
                 self.state.monitor_tick()
             except Exception as exc:
                 logger.error("Monitor error: %s", exc)
-            time.sleep(self.monitor_interval)
+            self.state._monitor_wakeup.wait(timeout=self.monitor_interval)
+            self.state._monitor_wakeup.clear()
