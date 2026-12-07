@@ -389,6 +389,22 @@ class TestYOLOPhase2Pipeline(unittest.TestCase):
                     detector.evaluate_on_dataset.call_args.kwargs["max_samples"], 5
                 )
 
+    def test_parameter_round_trip_preserves_state_names_shapes_and_dtypes(self) -> None:
+        detector = YOLODetector(model_name="yolov8n", num_classes=10, seed=42, device="cpu")
+        original_state = detector.model.model.state_dict()
+        original_schema = {
+            key: (tuple(tensor.shape), tensor.dtype)
+            for key, tensor in original_state.items()
+        }
+
+        detector.set_parameters(detector.get_parameters())
+
+        restored_state = detector.model.model.state_dict()
+        self.assertEqual(tuple(restored_state), tuple(original_schema))
+        for key, tensor in restored_state.items():
+            self.assertEqual(tuple(tensor.shape), original_schema[key][0])
+            self.assertEqual(tensor.dtype, original_schema[key][1])
+
     def test_missing_or_empty_dataset_and_bad_parameters_fail_clearly(self) -> None:
         detector = YOLODetector(model_name="yolov8n", num_classes=10, seed=42, device="cpu")
         with tempfile.TemporaryDirectory() as tmp:

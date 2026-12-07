@@ -102,7 +102,11 @@ def _directory_sha256(directory: Path) -> tuple[str, int]:
     return digest.hexdigest(), len(files)
 
 
-def _split_provenance(images_dir: Path, annotations_dir: Path) -> dict[str, Any]:
+def _split_provenance(
+    images_dir: Path,
+    annotations_dir: Path,
+    class_distribution: dict[str, Any],
+) -> dict[str, Any]:
     images_sha256, image_count = _directory_sha256(images_dir)
     annotations_sha256, annotation_count = _directory_sha256(annotations_dir)
     combined = hashlib.sha256(
@@ -114,6 +118,7 @@ def _split_provenance(images_dir: Path, annotations_dir: Path) -> dict[str, Any]
         "annotations_sha256": annotations_sha256,
         "annotation_count": annotation_count,
         "combined_sha256": combined,
+        "class_distribution": class_distribution,
     }
 
 
@@ -123,8 +128,9 @@ def _ensure_clean_partitions(
     raw_annotations: Path,
     partitions_base: Path,
     num_clients: int,
-    samples_per_client: int,
+    samples_per_client: int | None,
     held_out_val_samples: int,
+    held_out_test_samples: int,
     seed: int,
     force_repartition: bool,
 ) -> dict[str, Any]:
@@ -136,15 +142,16 @@ def _ensure_clean_partitions(
         try:
             existing = json.loads(manifest_path.read_text(encoding="utf-8"))
             clients_meta = existing.get("clients", {})
+            source_meta = existing.get("source_provenance", {})
             needs_build = (
                 existing.get("seed") != seed
                 or existing.get("num_clients") != num_clients
-                or existing.get("held_out_val_samples") != held_out_val_samples
+                or existing.get("requested_held_out_val_samples") != held_out_val_samples
+                or existing.get("requested_held_out_test_samples") != held_out_test_samples
+                or existing.get("requested_samples_per_client") != samples_per_client
                 or len(clients_meta) != num_clients
-                or any(
-                    meta.get("train_samples") != samples_per_client
-                    for meta in clients_meta.values()
-                )
+                or source_meta.get("images_sha256") != _directory_sha256(raw_images)[0]
+                or source_meta.get("annotations_sha256") != _directory_sha256(raw_annotations)[0]
             )
         except (OSError, ValueError):
             needs_build = True
@@ -160,11 +167,12 @@ def _ensure_clean_partitions(
             samples_per_client=samples_per_client,
             seed=seed,
             held_out_val_samples=held_out_val_samples,
+            held_out_test_samples=held_out_test_samples,
         )
     else:
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
 
-    # Verify strict train/val separation (zero data leakage)
+    # Verify disjoint image and sequence partitions before any training begins.
     val_names = {
         p.name for p in (partitions_base / "global_val" / "images").iterdir() if p.is_file()
     }
@@ -186,6 +194,34 @@ def _ensure_clean_partitions(
     if centralized_names != seen_train:
         raise RuntimeError("Centralized training split is not the exact union of client splits")
 
+    if held_out_test_samples > 0:
+        test_names = {
+            p.name for p in (partitions_base / "global_test" / "images").iterdir() if p.is_file()
+        }
+        if seen_train & val_names or seen_train & test_names or val_names & test_names:
+            raise RuntimeError("Image leakage detected across train, validation, and test splits")
+        if len(seen_train | val_names | test_names) != manifest["source_provenance"]["usable_images"]:
+            raise RuntimeError("Three-way split does not account for every usable source image")
+
+        sequence_splits = manifest["sequence_group_split"]["sequence_ids"]
+        sequence_sets = [set(sequence_splits[name]) for name in ("train", "global_val", "global_test")]
+        if (
+            sequence_sets[0] & sequence_sets[1]
+            or sequence_sets[0] & sequence_sets[2]
+            or sequence_sets[1] & sequence_sets[2]
+        ):
+            raise RuntimeError("Source-sequence leakage detected across train/val/test")
+        client_sequence_sets = [
+            set(meta["sequence_groups_ids"])
+            for meta in manifest["clients"].values()
+        ]
+        if any(
+            left & right
+            for index, left in enumerate(client_sequence_sets)
+            for right in client_sequence_sets[index + 1 :]
+        ):
+            raise RuntimeError("Source sequences overlap between federated clients")
+
     return manifest
 
 
@@ -202,8 +238,14 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("--device", default=os.getenv("FL_YOLO_DEVICE", "cpu"))
     parser.add_argument("--rounds", type=int, default=int(os.getenv("FL_NUM_ROUNDS", "6")))
     parser.add_argument("--local-epochs", type=int, default=int(os.getenv("FL_LOCAL_EPOCHS", "3")))
-    parser.add_argument("--samples-per-client", type=int, default=int(os.getenv("FL_SAMPLES_PER_CLIENT", "50")))
-    parser.add_argument("--val-samples", type=int, default=int(os.getenv("FL_VAL_SAMPLES", "50")))
+    parser.add_argument(
+        "--samples-per-client",
+        type=int,
+        default=int(os.getenv("FL_SAMPLES_PER_CLIENT", "0")),
+        help="Limit training images per client; 0 trains on each complete client partition",
+    )
+    parser.add_argument("--val-samples", type=int, default=int(os.getenv("FL_VAL_SAMPLES", "82")))
+    parser.add_argument("--test-samples", type=int, default=int(os.getenv("FL_TEST_SAMPLES", "82")))
     parser.add_argument("--image-size", type=int, default=int(os.getenv("FL_YOLO_IMAGE_SIZE", "416")))
     parser.add_argument("--batch-size", type=int, default=int(os.getenv("FL_YOLO_BATCH_SIZE", "8")))
     parser.add_argument("--lr", type=float, default=float(os.getenv("FL_LEARNING_RATE", "0.008")))
@@ -228,6 +270,11 @@ def main(argv: list[str] | None = None) -> None:
         args.model, args.weights_path, pretrained_flag
     )
     expected_sha256 = args.weights_sha256 or resolved_sha256
+    if args.samples_per_client < 0:
+        raise ValueError("--samples-per-client cannot be negative")
+    if args.val_samples <= 0 or args.test_samples <= 0:
+        raise ValueError("Phase 2 acceptance requires positive validation and test sample targets")
+    samples_per_client = args.samples_per_client or None
 
     partitions_base = Path(args.partitions_dir)
     manifest = _ensure_clean_partitions(
@@ -235,21 +282,43 @@ def main(argv: list[str] | None = None) -> None:
         raw_annotations=Path("datasets/raw/visdrone/annotations"),
         partitions_base=partitions_base,
         num_clients=args.num_clients,
-        samples_per_client=args.samples_per_client,
+        samples_per_client=samples_per_client,
         held_out_val_samples=args.val_samples,
+        held_out_test_samples=args.test_samples,
         seed=args.seed,
         force_repartition=args.repartition,
     )
 
     global_val_img = Path(manifest["global_val"]["images_dir"])
     global_val_ann = Path(manifest["global_val"]["annotations_dir"])
+    global_test_img = Path(manifest["global_test"]["images_dir"])
+    global_test_ann = Path(manifest["global_test"]["annotations_dir"])
+    val_sample_count = int(manifest["global_val"]["samples"])
+    test_sample_count = int(manifest["global_test"]["samples"])
     centralized_img = Path(manifest["centralized_train"]["images_dir"])
     centralized_ann = Path(manifest["centralized_train"]["annotations_dir"])
     split_provenance = {
-        "global_val": _split_provenance(global_val_img, global_val_ann),
-        "centralized_train": _split_provenance(centralized_img, centralized_ann),
+        "global_val": _split_provenance(
+            global_val_img,
+            global_val_ann,
+            manifest["global_val"]["class_distribution"],
+        ),
+        "global_test": _split_provenance(
+            global_test_img,
+            global_test_ann,
+            manifest["global_test"]["class_distribution"],
+        ),
+        "centralized_train": _split_provenance(
+            centralized_img,
+            centralized_ann,
+            manifest["centralized_train"]["class_distribution"],
+        ),
         "clients": {
-            cid: _split_provenance(Path(meta["train_images_dir"]), Path(meta["train_annotations_dir"]))
+            cid: _split_provenance(
+                Path(meta["train_images_dir"]),
+                Path(meta["train_annotations_dir"]),
+                meta["class_distribution"],
+            )
             for cid, meta in manifest["clients"].items()
         },
     }
@@ -311,8 +380,12 @@ def main(argv: list[str] | None = None) -> None:
                 annotations_dir=c_meta["train_annotations_dir"],
                 val_images_dir=str(global_val_img),
                 val_annotations_dir=str(global_val_ann),
-                max_samples=args.samples_per_client,
-                val_max_samples=args.val_samples,
+                max_samples=(
+                    samples_per_client
+                    if samples_per_client is not None
+                    else int(c_meta["train_samples"])
+                ),
+                val_max_samples=val_sample_count,
                 num_classes=10,
             ),
             training_config=c_cfg,
@@ -348,7 +421,7 @@ def main(argv: list[str] | None = None) -> None:
     initial_eval = global_model.evaluate_on_dataset(
         images_dir=global_val_img,
         annotations_dir=global_val_ann,
-        max_samples=args.val_samples,
+        max_samples=val_sample_count,
         image_size=args.image_size,
         batch_size=args.batch_size,
         conf_threshold=0.001,
@@ -365,6 +438,7 @@ def main(argv: list[str] | None = None) -> None:
 
     # 2. Centralized Baseline (same train union, total epochs = rounds * local_epochs)
     centralized_baseline: dict[str, Any] | None = None
+    cent_model: YOLOModelWrapper | None = None
     if not args.skip_centralized:
         total_centralized_epochs = args.rounds * args.local_epochs
         t_cent = time.monotonic()
@@ -400,15 +474,15 @@ def main(argv: list[str] | None = None) -> None:
             images_dir=centralized_img,
             annotations_dir=centralized_ann,
             config=cent_cfg,
-            max_samples=args.num_clients * args.samples_per_client,
+            max_samples=int(manifest["centralized_train"]["samples"]),
             val_images_dir=global_val_img,
             val_annotations_dir=global_val_ann,
-            val_max_samples=args.val_samples,
+            val_max_samples=val_sample_count,
         )
         cent_eval = cent_model.evaluate_on_dataset(
             images_dir=global_val_img,
             annotations_dir=global_val_ann,
-            max_samples=args.val_samples,
+            max_samples=val_sample_count,
             image_size=args.image_size,
             batch_size=args.batch_size,
             conf_threshold=0.001,
@@ -444,7 +518,8 @@ def main(argv: list[str] | None = None) -> None:
 
     print(
         f"\nExecuting {args.rounds} Federated Rounds ({args.num_clients} clients x "
-        f"{args.samples_per_client} imgs, {args.local_epochs} local ep/round)..."
+        f"{[manifest['clients'][cid]['train_samples'] for cid in client_ids]} train imgs, "
+        f"{args.local_epochs} local ep/round)..."
     )
 
     round_evidence: list[dict[str, Any]] = []
@@ -461,7 +536,7 @@ def main(argv: list[str] | None = None) -> None:
         global_eval = global_model.evaluate_on_dataset(
             images_dir=global_val_img,
             annotations_dir=global_val_ann,
-            max_samples=args.val_samples,
+            max_samples=val_sample_count,
             image_size=args.image_size,
             batch_size=args.batch_size,
             conf_threshold=0.001,
@@ -497,6 +572,60 @@ def main(argv: list[str] | None = None) -> None:
             f"R={_fmt_metric(global_eval['recall'])}, "
             f"L1={l1_delta:.1f}, time={rnd_elapsed:.1f}s"
         )
+
+    # Test data is evaluated only after centralized training and all FL rounds complete.
+    global_model.set_parameters(initial_params)
+    initial_test_eval = global_model.evaluate_on_dataset(
+        images_dir=global_test_img,
+        annotations_dir=global_test_ann,
+        max_samples=test_sample_count,
+        image_size=args.image_size,
+        batch_size=args.batch_size,
+        conf_threshold=0.001,
+        iou_threshold=0.6,
+    )
+    centralized_test_eval = (
+        cent_model.evaluate_on_dataset(
+            images_dir=global_test_img,
+            annotations_dir=global_test_ann,
+            max_samples=test_sample_count,
+            image_size=args.image_size,
+            batch_size=args.batch_size,
+            conf_threshold=0.001,
+            iou_threshold=0.6,
+        )
+        if cent_model is not None
+        else None
+    )
+    global_model.set_parameters(server_app.parameters)
+    federated_test_eval = global_model.evaluate_on_dataset(
+        images_dir=global_test_img,
+        annotations_dir=global_test_ann,
+        max_samples=test_sample_count,
+        image_size=args.image_size,
+        batch_size=args.batch_size,
+        conf_threshold=0.001,
+        iou_threshold=0.6,
+    )
+    test_evaluations = {
+        "protocol": {
+            "split": "global_test",
+            "split_sha256": split_provenance["global_test"]["combined_sha256"],
+            "images_evaluated": test_sample_count,
+            "evaluated_after_all_training": True,
+            "used_for_training_or_model_selection": False,
+        },
+        "initial_pretrained": initial_test_eval,
+        "centralized": centralized_test_eval,
+        "federated_final": federated_test_eval,
+    }
+    test_metrics = [
+        initial_test_eval,
+        federated_test_eval,
+        *([centralized_test_eval] if centralized_test_eval is not None else []),
+    ]
+    if any(metric["images_evaluated"] != test_sample_count for metric in test_metrics):
+        raise RuntimeError("Not every final test evaluation used the complete test partition")
 
     final_l1, final_l2 = _l1_l2_delta(server_app.parameters, initial_params)
     out_file = Path(args.output_json)
@@ -534,24 +663,38 @@ def main(argv: list[str] | None = None) -> None:
         },
         "dataset": {
             "name": "VisDrone",
-            "source": source_provenance,
+            "source": {
+                **source_provenance,
+                "valid_pairs": manifest["source_provenance"]["valid_pairs"],
+                "usable_images": manifest["source_provenance"]["usable_images"],
+                "total_boxes": manifest["source_provenance"]["total_boxes"],
+            },
             "manifest_sha256": compute_file_sha256(manifest_path),
             "splits": split_provenance,
+            "sequence_group_split": manifest["sequence_group_split"],
             "seed": args.seed,
             "num_clients": args.num_clients,
-            "samples_per_client": args.samples_per_client,
-            "held_out_val_samples": args.val_samples,
+            "training_samples_by_client": {
+                cid: manifest["clients"][cid]["train_samples"] for cid in client_ids
+            },
+            "centralized_train_samples": manifest["centralized_train"]["samples"],
+            "held_out_val_samples": val_sample_count,
+            "held_out_test_samples": test_sample_count,
             "train_val_disjoint_verified": True,
-            "test_partition_present": False,
-            "test_partition_used": False,
+            "train_val_test_disjoint_verified": True,
+            "test_partition_present": True,
+            "test_partition_used_for_training_or_selection": False,
         },
         "training_config": base_training_cfg.to_dict(),
         "centralized_training_config": centralized_training_config if centralized_baseline else None,
         "client_training_configs": client_training_configs,
         "dataset_limits": {
-            "train_samples_per_client": args.samples_per_client,
-            "centralized_train_samples": args.num_clients * args.samples_per_client,
-            "validation_samples": args.val_samples,
+            "train_samples_per_client": {
+                cid: manifest["clients"][cid]["train_samples"] for cid in client_ids
+            },
+            "centralized_train_samples": manifest["centralized_train"]["samples"],
+            "validation_samples": val_sample_count,
+            "test_samples": test_sample_count,
         },
         "seeds": {
             "dataset": args.seed,
@@ -567,6 +710,7 @@ def main(argv: list[str] | None = None) -> None:
             "images_evaluated": initial_eval["images_evaluated"],
             "split_sha256": split_provenance["global_val"]["combined_sha256"],
         },
+        "test_evaluations": test_evaluations,
         "rounds_executed": args.rounds,
         "clients": client_ids,
         "initial_baseline": initial_eval,

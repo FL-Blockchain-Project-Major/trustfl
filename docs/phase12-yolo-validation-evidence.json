@@ -1,6 +1,6 @@
 {
   "phase": "phase2-real-yolo-fl",
-  "generated_at_utc": "2026-12-07T10:47:08.632539+00:00",
+  "generated_at_utc": "2026-12-07T12:35:59.743717+00:00",
   "is_simulated": false,
   "environment": {
     "python": "3.11.16",
@@ -50,61 +50,587 @@
     "parameter_count": 3023198,
     "tensor_count": 298,
     "initial_model_hash": "1845256257415776d351b8ae0e6b9d4ae1f0e3dc7e1939bdbd9ae04fbc7e8eeb",
-    "final_model_hash": "200f9ac2740fa89a9b999fd7a31f0459889cf5a362d4aee5aebc041476a60939"
+    "final_model_hash": "64ce4f441493938d12e7f1a19b7d0ff0648318e69719ecfa68547daf15542285"
   },
   "dataset": {
     "name": "VisDrone",
     "source": {
       "images_sha256": "1c0bb76b89ce5edd3148a3d2a5e15b7e02a7e2b4a2cd53f19ead8eb4e629ee9a",
-      "annotations_sha256": "d14a060d93f0c4825e131cf849e53ab8e26fc885a9f1628b0e3ae8ec29a617a1"
+      "annotations_sha256": "d14a060d93f0c4825e131cf849e53ab8e26fc885a9f1628b0e3ae8ec29a617a1",
+      "valid_pairs": 548,
+      "usable_images": 548,
+      "total_boxes": 38759
     },
-    "manifest_sha256": "a70babdf87b4d086762b00ddbdb309365fc2ae8c8fc46be53d34c2232292169a",
+    "manifest_sha256": "e98cb9bc307815a0b34cd508b68354fc735892a2e9de2547cbd7e1bfebc70be4",
     "splits": {
       "global_val": {
-        "images_sha256": "41fb973657a1f53ab58d8defad908ddcf633a06592a4000176da6e170a31dbf6",
-        "image_count": 50,
-        "annotations_sha256": "f1d4765e37bcb59d9922ea21b30bd63109af1e031342ccd346a0f9f1df0e20bf",
-        "annotation_count": 50,
-        "combined_sha256": "4cc4cc5faad24afd02e6d9326cc60e13c4d93afb8e8a44f855fed64fe379b302"
+        "images_sha256": "aed2a18c0c14d808683e949eb8b7eec9aef87fc3a6ef63674ea90afa00760ab0",
+        "image_count": 83,
+        "annotations_sha256": "c305e635b9c539af22e0324b49c963cc819e03a2b854f432c7080214bd085ed0",
+        "annotation_count": 83,
+        "combined_sha256": "56790f0395ef8116b2274dddbd3a0b4522c7b5e5d2f56bdf6b9cd8e2bddca2e5",
+        "class_distribution": {
+          "images": 83,
+          "boxes": 5631,
+          "per_class": {
+            "pedestrian": {
+              "images": 81,
+              "boxes": 1301
+            },
+            "people": {
+              "images": 77,
+              "boxes": 795
+            },
+            "bicycle": {
+              "images": 49,
+              "boxes": 183
+            },
+            "car": {
+              "images": 74,
+              "boxes": 1991
+            },
+            "van": {
+              "images": 62,
+              "boxes": 271
+            },
+            "truck": {
+              "images": 33,
+              "boxes": 94
+            },
+            "tricycle": {
+              "images": 50,
+              "boxes": 158
+            },
+            "awning-tricycle": {
+              "images": 30,
+              "boxes": 100
+            },
+            "bus": {
+              "images": 16,
+              "boxes": 24
+            },
+            "motor": {
+              "images": 73,
+              "boxes": 714
+            }
+          }
+        }
+      },
+      "global_test": {
+        "images_sha256": "ad3c6d2bbfab9135ffefb011d50f3e74c46a02cdd55fbb3fb0e9e296af5615d7",
+        "image_count": 83,
+        "annotations_sha256": "3907b26c068d919446cf6b3213f70bdbb75a8bed78dadff165c82b08542b956c",
+        "annotation_count": 83,
+        "combined_sha256": "3285b59471483dbe467f6e5a010a93eb5a43539d2825b02ade531317c7fe7b54",
+        "class_distribution": {
+          "images": 83,
+          "boxes": 5473,
+          "per_class": {
+            "pedestrian": {
+              "images": 78,
+              "boxes": 1120
+            },
+            "people": {
+              "images": 73,
+              "boxes": 788
+            },
+            "bicycle": {
+              "images": 60,
+              "boxes": 187
+            },
+            "car": {
+              "images": 78,
+              "boxes": 1930
+            },
+            "van": {
+              "images": 56,
+              "boxes": 249
+            },
+            "truck": {
+              "images": 37,
+              "boxes": 98
+            },
+            "tricycle": {
+              "images": 55,
+              "boxes": 169
+            },
+            "awning-tricycle": {
+              "images": 33,
+              "boxes": 94
+            },
+            "bus": {
+              "images": 16,
+              "boxes": 27
+            },
+            "motor": {
+              "images": 74,
+              "boxes": 811
+            }
+          }
+        }
       },
       "centralized_train": {
-        "images_sha256": "5d623e729b5a61b5970e55230e4450ee18b77c01860db6cecac6d3ce77c0de10",
-        "image_count": 150,
-        "annotations_sha256": "74bd8f8d7d94252054433a64fc9bf9293b0f734e12b1b780c7d3f15df1caa377",
-        "annotation_count": 150,
-        "combined_sha256": "af03b1e77b2819090ed28da3c47081511a90e14592c1a261365f1e8752dd029c"
+        "images_sha256": "cd2780eacf8950c5a845b8ead95b3a604a1221e8ebb90458b173e5438d23c700",
+        "image_count": 382,
+        "annotations_sha256": "0d95f3d2a0e89d53675969d5db2094939e9f017bb3d62b1ef1c6c42702820001",
+        "annotation_count": 382,
+        "combined_sha256": "31708f18317a1a6b3561c21ed11408b26a19f240b6371c84150551a66c1820ba",
+        "class_distribution": {
+          "images": 382,
+          "boxes": 27655,
+          "per_class": {
+            "pedestrian": {
+              "images": 361,
+              "boxes": 6423
+            },
+            "people": {
+              "images": 332,
+              "boxes": 3542
+            },
+            "bicycle": {
+              "images": 255,
+              "boxes": 917
+            },
+            "car": {
+              "images": 363,
+              "boxes": 10143
+            },
+            "van": {
+              "images": 303,
+              "boxes": 1455
+            },
+            "truck": {
+              "images": 196,
+              "boxes": 558
+            },
+            "tricycle": {
+              "images": 232,
+              "boxes": 718
+            },
+            "awning-tricycle": {
+              "images": 157,
+              "boxes": 338
+            },
+            "bus": {
+              "images": 99,
+              "boxes": 200
+            },
+            "motor": {
+              "images": 338,
+              "boxes": 3361
+            }
+          }
+        }
       },
       "clients": {
         "client_0": {
-          "images_sha256": "a0c081a14f5b7f29b29bc11d52d4db805e2ad8c81a2c83d29d78291320c0359a",
-          "image_count": 50,
-          "annotations_sha256": "13a91c29c0085c88d5f5d12ab9afc17e24822a15cb5a2c6b9f7b069c9412f61d",
-          "annotation_count": 50,
-          "combined_sha256": "1d8a67b89ec7bd133769ddfe1c67c3302996ac28f4ac6b361621bba9490c44b9"
+          "images_sha256": "c6c117eb4ac7c1236911e5daebbc492fc2e021839977165bef03761928846179",
+          "image_count": 128,
+          "annotations_sha256": "52f9bda017040f976777d5abef2c6f54b028bb9f11d545d68b323177e9223bf1",
+          "annotation_count": 128,
+          "combined_sha256": "f8ca2dcb4c636e15be271ea9e195500bf790df35b6942ca12f351b7d648b170f",
+          "class_distribution": {
+            "images": 128,
+            "boxes": 9268,
+            "per_class": {
+              "pedestrian": {
+                "images": 118,
+                "boxes": 2363
+              },
+              "people": {
+                "images": 109,
+                "boxes": 1038
+              },
+              "bicycle": {
+                "images": 79,
+                "boxes": 418
+              },
+              "car": {
+                "images": 123,
+                "boxes": 3313
+              },
+              "van": {
+                "images": 98,
+                "boxes": 344
+              },
+              "truck": {
+                "images": 61,
+                "boxes": 273
+              },
+              "tricycle": {
+                "images": 65,
+                "boxes": 227
+              },
+              "awning-tricycle": {
+                "images": 51,
+                "boxes": 106
+              },
+              "bus": {
+                "images": 40,
+                "boxes": 113
+              },
+              "motor": {
+                "images": 107,
+                "boxes": 1073
+              }
+            }
+          }
         },
         "client_1": {
-          "images_sha256": "354ceb7593a81c8979bd57f32a93f22b864f2f4026ed25202235b7644ba66dc4",
-          "image_count": 50,
-          "annotations_sha256": "5ed8a05687e315a5777bd23102450beba57576a594ee0a7886d5f0628621ddfe",
-          "annotation_count": 50,
-          "combined_sha256": "5a5a5891e521c33fce00eded571b56dbf644c531354b69030f8258b1f827cb38"
+          "images_sha256": "1e026edfc49af7e369412391460006f9ee98d0379d9a7f524ad57dcf310660d8",
+          "image_count": 129,
+          "annotations_sha256": "2af1b6874f60caa5f5e52a4ded612de692ace67b71a153bde0e675c22f76149b",
+          "annotation_count": 129,
+          "combined_sha256": "2cbf2e6dced47d3f09f0c1056706c1d230e292fe41c88509c15adc627a9a0431",
+          "class_distribution": {
+            "images": 129,
+            "boxes": 9178,
+            "per_class": {
+              "pedestrian": {
+                "images": 127,
+                "boxes": 1984
+              },
+              "people": {
+                "images": 116,
+                "boxes": 1008
+              },
+              "bicycle": {
+                "images": 86,
+                "boxes": 232
+              },
+              "car": {
+                "images": 120,
+                "boxes": 3661
+              },
+              "van": {
+                "images": 103,
+                "boxes": 473
+              },
+              "truck": {
+                "images": 76,
+                "boxes": 170
+              },
+              "tricycle": {
+                "images": 91,
+                "boxes": 228
+              },
+              "awning-tricycle": {
+                "images": 53,
+                "boxes": 120
+              },
+              "bus": {
+                "images": 17,
+                "boxes": 19
+              },
+              "motor": {
+                "images": 116,
+                "boxes": 1283
+              }
+            }
+          }
         },
         "client_2": {
-          "images_sha256": "8b2344cad64fb8dfedd613e36e80d1207235cbb1a9bb9d96b0911531c1dc610a",
-          "image_count": 50,
-          "annotations_sha256": "34ae0ea0cf50eeaee9383c1807e659ccfcac8c3e3a03d15d340e8353d3a8bd05",
-          "annotation_count": 50,
-          "combined_sha256": "383ab346bde6966f008485e587a7a3f5c05fc47935ee212454a559a24d6f7642"
+          "images_sha256": "121722da15ad265dba96c2e2d2d86c6fee65cd3328efd82a2504006628ba6bea",
+          "image_count": 125,
+          "annotations_sha256": "89a8a0f2a80be05dc105cb8934bee1c96572f234598e1b715a1faa59fdda1434",
+          "annotation_count": 125,
+          "combined_sha256": "78cc9a252d7f9fde36164623e2ab9d8a72119acca765967738205dac526884a3",
+          "class_distribution": {
+            "images": 125,
+            "boxes": 9209,
+            "per_class": {
+              "pedestrian": {
+                "images": 116,
+                "boxes": 2076
+              },
+              "people": {
+                "images": 107,
+                "boxes": 1496
+              },
+              "bicycle": {
+                "images": 90,
+                "boxes": 267
+              },
+              "car": {
+                "images": 120,
+                "boxes": 3169
+              },
+              "van": {
+                "images": 102,
+                "boxes": 638
+              },
+              "truck": {
+                "images": 59,
+                "boxes": 115
+              },
+              "tricycle": {
+                "images": 76,
+                "boxes": 263
+              },
+              "awning-tricycle": {
+                "images": 53,
+                "boxes": 112
+              },
+              "bus": {
+                "images": 42,
+                "boxes": 68
+              },
+              "motor": {
+                "images": 115,
+                "boxes": 1005
+              }
+            }
+          }
+        }
+      }
+    },
+    "sequence_group_split": {
+      "strategy": "deterministic_multilabel_sequence_greedy_v1",
+      "sequence_key": "seven_digit_prefix_before_first_underscore",
+      "sequence_groups": {
+        "train": 31,
+        "global_val": 22,
+        "global_test": 23
+      },
+      "sequence_ids": {
+        "train": [
+          "0000023",
+          "0000024",
+          "0000026",
+          "0000055",
+          "0000081",
+          "0000086",
+          "0000103",
+          "0000117",
+          "0000153",
+          "0000155",
+          "0000162",
+          "0000193",
+          "0000196",
+          "0000216",
+          "0000242",
+          "0000244",
+          "0000263",
+          "0000271",
+          "0000276",
+          "0000277",
+          "0000280",
+          "0000287",
+          "0000289",
+          "0000291",
+          "0000295",
+          "0000327",
+          "0000330",
+          "0000335",
+          "0000345",
+          "0000356",
+          "0000360"
+        ],
+        "global_val": [
+          "0000021",
+          "0000069",
+          "0000076",
+          "0000116",
+          "0000129",
+          "0000163",
+          "0000165",
+          "0000166",
+          "0000194",
+          "0000199",
+          "0000213",
+          "0000215",
+          "0000220",
+          "0000223",
+          "0000253",
+          "0000269",
+          "0000290",
+          "0000293",
+          "0000296",
+          "0000333",
+          "0000359",
+          "0000364"
+        ],
+        "global_test": [
+          "0000001",
+          "0000022",
+          "0000072",
+          "0000115",
+          "0000154",
+          "0000237",
+          "0000249",
+          "0000256",
+          "0000273",
+          "0000283",
+          "0000300",
+          "0000301",
+          "0000303",
+          "0000308",
+          "0000312",
+          "0000313",
+          "0000315",
+          "0000316",
+          "0000323",
+          "0000342",
+          "0000346",
+          "0000348",
+          "0000358"
+        ]
+      },
+      "splits": {
+        "train": {
+          "images": 382,
+          "boxes": 27655,
+          "per_class": {
+            "pedestrian": {
+              "images": 361,
+              "boxes": 6423
+            },
+            "people": {
+              "images": 332,
+              "boxes": 3542
+            },
+            "bicycle": {
+              "images": 255,
+              "boxes": 917
+            },
+            "car": {
+              "images": 363,
+              "boxes": 10143
+            },
+            "van": {
+              "images": 303,
+              "boxes": 1455
+            },
+            "truck": {
+              "images": 196,
+              "boxes": 558
+            },
+            "tricycle": {
+              "images": 232,
+              "boxes": 718
+            },
+            "awning-tricycle": {
+              "images": 157,
+              "boxes": 338
+            },
+            "bus": {
+              "images": 99,
+              "boxes": 200
+            },
+            "motor": {
+              "images": 338,
+              "boxes": 3361
+            }
+          }
+        },
+        "global_val": {
+          "images": 83,
+          "boxes": 5631,
+          "per_class": {
+            "pedestrian": {
+              "images": 81,
+              "boxes": 1301
+            },
+            "people": {
+              "images": 77,
+              "boxes": 795
+            },
+            "bicycle": {
+              "images": 49,
+              "boxes": 183
+            },
+            "car": {
+              "images": 74,
+              "boxes": 1991
+            },
+            "van": {
+              "images": 62,
+              "boxes": 271
+            },
+            "truck": {
+              "images": 33,
+              "boxes": 94
+            },
+            "tricycle": {
+              "images": 50,
+              "boxes": 158
+            },
+            "awning-tricycle": {
+              "images": 30,
+              "boxes": 100
+            },
+            "bus": {
+              "images": 16,
+              "boxes": 24
+            },
+            "motor": {
+              "images": 73,
+              "boxes": 714
+            }
+          }
+        },
+        "global_test": {
+          "images": 83,
+          "boxes": 5473,
+          "per_class": {
+            "pedestrian": {
+              "images": 78,
+              "boxes": 1120
+            },
+            "people": {
+              "images": 73,
+              "boxes": 788
+            },
+            "bicycle": {
+              "images": 60,
+              "boxes": 187
+            },
+            "car": {
+              "images": 78,
+              "boxes": 1930
+            },
+            "van": {
+              "images": 56,
+              "boxes": 249
+            },
+            "truck": {
+              "images": 37,
+              "boxes": 98
+            },
+            "tricycle": {
+              "images": 55,
+              "boxes": 169
+            },
+            "awning-tricycle": {
+              "images": 33,
+              "boxes": 94
+            },
+            "bus": {
+              "images": 16,
+              "boxes": 27
+            },
+            "motor": {
+              "images": 74,
+              "boxes": 811
+            }
+          }
         }
       }
     },
     "seed": 42,
     "num_clients": 3,
-    "samples_per_client": 50,
-    "held_out_val_samples": 50,
+    "training_samples_by_client": {
+      "client_0": 128,
+      "client_1": 129,
+      "client_2": 125
+    },
+    "centralized_train_samples": 382,
+    "held_out_val_samples": 83,
+    "held_out_test_samples": 83,
     "train_val_disjoint_verified": true,
-    "test_partition_present": false,
-    "test_partition_used": false
+    "train_val_test_disjoint_verified": true,
+    "test_partition_present": true,
+    "test_partition_used_for_training_or_selection": false
   },
   "training_config": {
     "model_name": "yolov8n",
@@ -224,9 +750,14 @@
     }
   },
   "dataset_limits": {
-    "train_samples_per_client": 50,
-    "centralized_train_samples": 150,
-    "validation_samples": 50
+    "train_samples_per_client": {
+      "client_0": 128,
+      "client_1": 129,
+      "client_2": 125
+    },
+    "centralized_train_samples": 382,
+    "validation_samples": 83,
+    "test_samples": 83
   },
   "seeds": {
     "dataset": 42,
@@ -241,8 +772,161 @@
   "validation_protocol": {
     "split": "global_val",
     "same_held_out_split_for_all_baselines": true,
-    "images_evaluated": 50,
-    "split_sha256": "4cc4cc5faad24afd02e6d9326cc60e13c4d93afb8e8a44f855fed64fe379b302"
+    "images_evaluated": 83,
+    "split_sha256": "56790f0395ef8116b2274dddbd3a0b4522c7b5e5d2f56bdf6b9cd8e2bddca2e5"
+  },
+  "test_evaluations": {
+    "protocol": {
+      "split": "global_test",
+      "split_sha256": "3285b59471483dbe467f6e5a010a93eb5a43539d2825b02ade531317c7fe7b54",
+      "images_evaluated": 83,
+      "evaluated_after_all_training": true,
+      "used_for_training_or_model_selection": false
+    },
+    "initial_pretrained": {
+      "loss": null,
+      "val_loss": null,
+      "map50": 0.0326926683841258,
+      "map50_95": 0.01870523011078772,
+      "precision": 0.06447695841622084,
+      "recall": 0.12074990762156723,
+      "per_class_map50": {
+        "pedestrian": 0.044946,
+        "people": 3e-06,
+        "bicycle": 0.000521,
+        "car": 0.233106,
+        "van": 0.010414,
+        "truck": 0.017176,
+        "tricycle": 0.00022,
+        "awning-tricycle": 0.0,
+        "bus": 0.01467,
+        "motor": 0.005871
+      },
+      "per_class_ap50": {
+        "pedestrian": 0.044946,
+        "people": 3e-06,
+        "bicycle": 0.000521,
+        "car": 0.233106,
+        "van": 0.010414,
+        "truck": 0.017176,
+        "tricycle": 0.00022,
+        "awning-tricycle": 0.0,
+        "bus": 0.01467,
+        "motor": 0.005871
+      },
+      "per_class_ap50_95": {
+        "pedestrian": 0.019721,
+        "people": 1e-06,
+        "bicycle": 0.000156,
+        "car": 0.135798,
+        "van": 0.005145,
+        "truck": 0.012231,
+        "tricycle": 0.000125,
+        "awning-tricycle": 0.0,
+        "bus": 0.012103,
+        "motor": 0.001772
+      },
+      "boxes_evaluated": 5473,
+      "images_evaluated": 83,
+      "model_sha256": "1845256257415776d351b8ae0e6b9d4ae1f0e3dc7e1939bdbd9ae04fbc7e8eeb",
+      "is_simulated": false
+    },
+    "centralized": {
+      "loss": null,
+      "val_loss": null,
+      "map50": 0.11248859714545727,
+      "map50_95": 0.059894246185739464,
+      "precision": 0.38158986952653035,
+      "recall": 0.1514056126036515,
+      "per_class_map50": {
+        "pedestrian": 0.106386,
+        "people": 0.081704,
+        "bicycle": 0.00489,
+        "car": 0.487787,
+        "van": 0.070788,
+        "truck": 0.043517,
+        "tricycle": 0.046943,
+        "awning-tricycle": 0.011702,
+        "bus": 0.178283,
+        "motor": 0.092887
+      },
+      "per_class_ap50": {
+        "pedestrian": 0.106386,
+        "people": 0.081704,
+        "bicycle": 0.00489,
+        "car": 0.487787,
+        "van": 0.070788,
+        "truck": 0.043517,
+        "tricycle": 0.046943,
+        "awning-tricycle": 0.011702,
+        "bus": 0.178283,
+        "motor": 0.092887
+      },
+      "per_class_ap50_95": {
+        "pedestrian": 0.034603,
+        "people": 0.020526,
+        "bicycle": 0.001113,
+        "car": 0.280082,
+        "van": 0.03891,
+        "truck": 0.02874,
+        "tricycle": 0.021128,
+        "awning-tricycle": 0.00569,
+        "bus": 0.140765,
+        "motor": 0.027385
+      },
+      "boxes_evaluated": 5473,
+      "images_evaluated": 83,
+      "model_sha256": "0d8c438292552e3ee7aaa62edefb65eaa3313d7fee65008998f1ba4aaa96d68b",
+      "is_simulated": false
+    },
+    "federated_final": {
+      "loss": null,
+      "val_loss": null,
+      "map50": 0.07310485772771905,
+      "map50_95": 0.04027893764863451,
+      "precision": 0.1880138761946626,
+      "recall": 0.09666190850330054,
+      "per_class_map50": {
+        "pedestrian": 0.059548,
+        "people": 0.037449,
+        "bicycle": 0.002179,
+        "car": 0.381073,
+        "van": 0.038446,
+        "truck": 0.045051,
+        "tricycle": 0.011146,
+        "awning-tricycle": 0.002137,
+        "bus": 0.115043,
+        "motor": 0.038978
+      },
+      "per_class_ap50": {
+        "pedestrian": 0.059548,
+        "people": 0.037449,
+        "bicycle": 0.002179,
+        "car": 0.381073,
+        "van": 0.038446,
+        "truck": 0.045051,
+        "tricycle": 0.011146,
+        "awning-tricycle": 0.002137,
+        "bus": 0.115043,
+        "motor": 0.038978
+      },
+      "per_class_ap50_95": {
+        "pedestrian": 0.02111,
+        "people": 0.012815,
+        "bicycle": 0.000776,
+        "car": 0.204524,
+        "van": 0.020678,
+        "truck": 0.029113,
+        "tricycle": 0.003985,
+        "awning-tricycle": 0.001036,
+        "bus": 0.100662,
+        "motor": 0.008089
+      },
+      "boxes_evaluated": 5473,
+      "images_evaluated": 83,
+      "model_sha256": "64ce4f441493938d12e7f1a19b7d0ff0648318e69719ecfa68547daf15542285",
+      "is_simulated": false
+    }
   },
   "rounds_executed": 6,
   "clients": [
@@ -253,62 +937,62 @@
   "initial_baseline": {
     "loss": null,
     "val_loss": null,
-    "map50": 0.0321715346778219,
-    "map50_95": 0.018235364056339843,
-    "precision": 0.06021966187521335,
-    "recall": 0.1242868993732394,
+    "map50": 0.03560897255506455,
+    "map50_95": 0.022058774023487264,
+    "precision": 0.05851199238864478,
+    "recall": 0.11348809060924818,
     "per_class_map50": {
-      "pedestrian": 0.054633,
-      "people": 4e-06,
-      "bicycle": 0.0,
-      "car": 0.202816,
-      "van": 0.013465,
-      "truck": 0.037421,
-      "tricycle": 0.000313,
+      "pedestrian": 0.080991,
+      "people": 5e-06,
+      "bicycle": 0.000762,
+      "car": 0.16184,
+      "van": 0.013206,
+      "truck": 0.042628,
+      "tricycle": 0.000432,
       "awning-tricycle": 0.0,
-      "bus": 0.009627,
-      "motor": 0.003438
+      "bus": 0.054629,
+      "motor": 0.001597
     },
     "per_class_ap50": {
-      "pedestrian": 0.054633,
-      "people": 4e-06,
-      "bicycle": 0.0,
-      "car": 0.202816,
-      "van": 0.013465,
-      "truck": 0.037421,
-      "tricycle": 0.000313,
+      "pedestrian": 0.080991,
+      "people": 5e-06,
+      "bicycle": 0.000762,
+      "car": 0.16184,
+      "van": 0.013206,
+      "truck": 0.042628,
+      "tricycle": 0.000432,
       "awning-tricycle": 0.0,
-      "bus": 0.009627,
-      "motor": 0.003438
+      "bus": 0.054629,
+      "motor": 0.001597
     },
     "per_class_ap50_95": {
-      "pedestrian": 0.023865,
-      "people": 1e-06,
-      "bicycle": 0.0,
-      "car": 0.115699,
-      "van": 0.007621,
-      "truck": 0.026767,
-      "tricycle": 0.000154,
+      "pedestrian": 0.039189,
+      "people": 0.0,
+      "bicycle": 0.000381,
+      "car": 0.089974,
+      "van": 0.006293,
+      "truck": 0.034344,
+      "tricycle": 0.000132,
       "awning-tricycle": 0.0,
-      "bus": 0.005945,
-      "motor": 0.002302
+      "bus": 0.049391,
+      "motor": 0.000884
     },
-    "boxes_evaluated": 3796,
-    "images_evaluated": 50,
+    "boxes_evaluated": 5631,
+    "images_evaluated": 83,
     "model_sha256": "1845256257415776d351b8ae0e6b9d4ae1f0e3dc7e1939bdbd9ae04fbc7e8eeb",
     "is_simulated": false
   },
   "centralized_baseline": {
     "epochs": 18,
-    "train_samples": 150,
-    "train_boxes": 10505,
+    "train_samples": 382,
+    "train_boxes": 27655,
     "train_metrics": {
-      "train_loss": 4.906429,
-      "box_loss": 2.2205097675323486,
-      "cls_loss": 1.7426873445510864,
-      "dfl_loss": 0.9432319402694702,
-      "samples_trained": 150,
-      "total_boxes": 10505,
+      "train_loss": 4.009871,
+      "box_loss": 1.7962260246276855,
+      "cls_loss": 1.3281950950622559,
+      "dfl_loss": 0.8854495286941528,
+      "samples_trained": 382,
+      "total_boxes": 27655,
       "epochs": 18,
       "model_name": "yolov8n",
       "device": "cpu",
@@ -317,512 +1001,512 @@
     "eval_metrics": {
       "loss": null,
       "val_loss": null,
-      "map50": 0.08403560213311385,
-      "map50_95": 0.04391270823589144,
-      "precision": 0.25065969591843584,
-      "recall": 0.12012761411330172,
+      "map50": 0.1129348545453667,
+      "map50_95": 0.05509682127339678,
+      "precision": 0.3122954852555023,
+      "recall": 0.16082150288617236,
       "per_class_map50": {
-        "pedestrian": 0.072522,
-        "people": 0.043263,
-        "bicycle": 0.003902,
-        "car": 0.443665,
-        "van": 0.03516,
-        "truck": 0.07035,
-        "tricycle": 0.015311,
-        "awning-tricycle": 0.009901,
-        "bus": 0.06757,
-        "motor": 0.078712
+        "pedestrian": 0.092365,
+        "people": 0.09036,
+        "bicycle": 0.001626,
+        "car": 0.468776,
+        "van": 0.072012,
+        "truck": 0.071907,
+        "tricycle": 0.06452,
+        "awning-tricycle": 0.039014,
+        "bus": 0.092871,
+        "motor": 0.135898
       },
       "per_class_ap50": {
-        "pedestrian": 0.072522,
-        "people": 0.043263,
-        "bicycle": 0.003902,
-        "car": 0.443665,
-        "van": 0.03516,
-        "truck": 0.07035,
-        "tricycle": 0.015311,
-        "awning-tricycle": 0.009901,
-        "bus": 0.06757,
-        "motor": 0.078712
+        "pedestrian": 0.092365,
+        "people": 0.09036,
+        "bicycle": 0.001626,
+        "car": 0.468776,
+        "van": 0.072012,
+        "truck": 0.071907,
+        "tricycle": 0.06452,
+        "awning-tricycle": 0.039014,
+        "bus": 0.092871,
+        "motor": 0.135898
       },
       "per_class_ap50_95": {
-        "pedestrian": 0.024726,
-        "people": 0.011861,
-        "bicycle": 0.000745,
-        "car": 0.22921,
-        "van": 0.015997,
-        "truck": 0.050316,
-        "tricycle": 0.010263,
-        "awning-tricycle": 0.007921,
-        "bus": 0.06182,
-        "motor": 0.026267
+        "pedestrian": 0.032709,
+        "people": 0.025074,
+        "bicycle": 0.000306,
+        "car": 0.226305,
+        "van": 0.040452,
+        "truck": 0.051838,
+        "tricycle": 0.026685,
+        "awning-tricycle": 0.02855,
+        "bus": 0.076674,
+        "motor": 0.042375
       },
-      "boxes_evaluated": 3796,
-      "images_evaluated": 50,
-      "model_sha256": "dff58a3705f21ba28c3f2f76ebfac5fcf27aac50e0464aeff05a6645e2670103",
+      "boxes_evaluated": 5631,
+      "images_evaluated": 83,
+      "model_sha256": "0d8c438292552e3ee7aaa62edefb65eaa3313d7fee65008998f1ba4aaa96d68b",
       "is_simulated": false
     },
-    "elapsed_seconds": 460.04
+    "elapsed_seconds": 879.77
   },
   "round_evidence": [
     {
       "round": 1,
-      "model_version": "v1_bc64555b1c57",
-      "model_sha256": "bc64555b1c573aac177811338d088c2d6e61594eabf1825858614857eb2d096a",
+      "model_version": "v1_d554624d94cd",
+      "model_sha256": "d554624d94cd68fa5d2471606340d10812c6778491f7b5a538ca43f153e9e92a",
       "successful_clients": 3,
       "expected_clients": 3,
-      "samples_processed": 150,
+      "samples_processed": 382,
       "fit_metrics": {
         "num_successful_clients": 3,
         "num_failed_clients": 0,
-        "total_examples": 150,
-        "train_loss": 6.267197,
-        "box_loss": 2.178174,
-        "cls_loss": 2.958994,
-        "dfl_loss": 1.13003
+        "total_examples": 382,
+        "train_loss": 8.12249,
+        "box_loss": 3.099548,
+        "cls_loss": 3.945901,
+        "dfl_loss": 1.07704
       },
       "client_eval_aggregate": {
         "num_eval_clients": 3,
         "num_eval_failures": 0,
-        "map50": 0.030158712871422313,
-        "map50_95": 0.014160163349383853,
-        "precision": 0.8222756228373665,
-        "recall": 0.03844585064613273
+        "map50": 0.018361985438479812,
+        "map50_95": 0.007246673923198705,
+        "precision": 0.039214067040666725,
+        "recall": 0.0632255861206489
       },
       "global_eval": {
         "loss": null,
         "val_loss": null,
-        "map50": 0.030158712871422317,
-        "map50_95": 0.014160163349383853,
-        "precision": 0.8222756228373667,
-        "recall": 0.03844585064613273,
+        "map50": 0.018361985438479816,
+        "map50_95": 0.007246673923198706,
+        "precision": 0.039214067040666725,
+        "recall": 0.06322558612064888,
         "per_class_map50": {
-          "pedestrian": 0.046093,
-          "people": 7.3e-05,
+          "pedestrian": 0.012863,
+          "people": 0.01026,
           "bicycle": 0.0,
-          "car": 0.233463,
-          "van": 0.013051,
-          "truck": 0.008907,
+          "car": 0.145646,
+          "van": 0.010701,
+          "truck": 0.000849,
           "tricycle": 0.0,
           "awning-tricycle": 0.0,
           "bus": 0.0,
-          "motor": 0.0
+          "motor": 0.0033
         },
         "per_class_ap50": {
-          "pedestrian": 0.046093,
-          "people": 7.3e-05,
+          "pedestrian": 0.012863,
+          "people": 0.01026,
           "bicycle": 0.0,
-          "car": 0.233463,
-          "van": 0.013051,
-          "truck": 0.008907,
+          "car": 0.145646,
+          "van": 0.010701,
+          "truck": 0.000849,
           "tricycle": 0.0,
           "awning-tricycle": 0.0,
           "bus": 0.0,
-          "motor": 0.0
+          "motor": 0.0033
         },
         "per_class_ap50_95": {
-          "pedestrian": 0.018391,
-          "people": 4.4e-05,
+          "pedestrian": 0.00337,
+          "people": 0.002016,
           "bicycle": 0.0,
-          "car": 0.107281,
-          "van": 0.011409,
-          "truck": 0.004477,
+          "car": 0.05993,
+          "van": 0.005049,
+          "truck": 0.000679,
           "tricycle": 0.0,
           "awning-tricycle": 0.0,
           "bus": 0.0,
-          "motor": 0.0
+          "motor": 0.001423
         },
-        "boxes_evaluated": 3796,
-        "images_evaluated": 50,
-        "model_sha256": "bc64555b1c573aac177811338d088c2d6e61594eabf1825858614857eb2d096a",
+        "boxes_evaluated": 5631,
+        "images_evaluated": 83,
+        "model_sha256": "d554624d94cd68fa5d2471606340d10812c6778491f7b5a538ca43f153e9e92a",
         "is_simulated": false
       },
-      "parameter_l1_delta_from_init": 247.427332,
-      "parameter_l2_delta_from_init": 1.821169,
-      "elapsed_seconds": 129.26
+      "parameter_l1_delta_from_init": 596.058391,
+      "parameter_l2_delta_from_init": 3.368258,
+      "elapsed_seconds": 240.82
     },
     {
       "round": 2,
-      "model_version": "v2_e83497c9115e",
-      "model_sha256": "e83497c9115e8631fe8bd86b6e74df4d40051ece8ae4b79391feaa603625b8a5",
+      "model_version": "v2_6c49987d15dd",
+      "model_sha256": "6c49987d15dd8e917c6ef5ff866debf648a665f595a607d3f9571f72c2faaf41",
       "successful_clients": 3,
       "expected_clients": 3,
-      "samples_processed": 150,
+      "samples_processed": 382,
       "fit_metrics": {
         "num_successful_clients": 3,
         "num_failed_clients": 0,
-        "total_examples": 150,
-        "train_loss": 5.657895,
-        "box_loss": 2.191327,
-        "cls_loss": 2.382959,
-        "dfl_loss": 1.083608
+        "total_examples": 382,
+        "train_loss": 6.610715,
+        "box_loss": 2.8708,
+        "cls_loss": 2.773923,
+        "dfl_loss": 0.965992
       },
       "client_eval_aggregate": {
         "num_eval_clients": 3,
         "num_eval_failures": 0,
-        "map50": 0.04175581051465731,
-        "map50_95": 0.022384131039232126,
-        "precision": 0.48193783190357087,
-        "recall": 0.049255402206129104
+        "map50": 0.06607239503292427,
+        "map50_95": 0.030972997727743517,
+        "precision": 0.3381017605071102,
+        "recall": 0.10047172101728914
       },
       "global_eval": {
         "loss": null,
         "val_loss": null,
-        "map50": 0.04175581051465731,
-        "map50_95": 0.022384131039232126,
-        "precision": 0.48193783190357087,
-        "recall": 0.049255402206129104,
+        "map50": 0.06607239503292427,
+        "map50_95": 0.030972997727743513,
+        "precision": 0.3381017605071102,
+        "recall": 0.10047172101728914,
         "per_class_map50": {
-          "pedestrian": 0.040458,
-          "people": 2.3e-05,
-          "bicycle": 0.0,
-          "car": 0.272423,
-          "van": 0.014035,
-          "truck": 0.05779,
-          "tricycle": 0.0,
+          "pedestrian": 0.070407,
+          "people": 0.044358,
+          "bicycle": 0.006296,
+          "car": 0.332957,
+          "van": 0.040558,
+          "truck": 0.055821,
+          "tricycle": 0.007081,
           "awning-tricycle": 0.0,
-          "bus": 0.019802,
-          "motor": 0.013028
+          "bus": 0.049505,
+          "motor": 0.053741
         },
         "per_class_ap50": {
-          "pedestrian": 0.040458,
-          "people": 2.3e-05,
-          "bicycle": 0.0,
-          "car": 0.272423,
-          "van": 0.014035,
-          "truck": 0.05779,
-          "tricycle": 0.0,
+          "pedestrian": 0.070407,
+          "people": 0.044358,
+          "bicycle": 0.006296,
+          "car": 0.332957,
+          "van": 0.040558,
+          "truck": 0.055821,
+          "tricycle": 0.007081,
           "awning-tricycle": 0.0,
-          "bus": 0.019802,
-          "motor": 0.013028
+          "bus": 0.049505,
+          "motor": 0.053741
         },
         "per_class_ap50_95": {
-          "pedestrian": 0.015702,
-          "people": 1.1e-05,
-          "bicycle": 0.0,
-          "car": 0.130346,
-          "van": 0.008062,
-          "truck": 0.047662,
-          "tricycle": 0.0,
+          "pedestrian": 0.022711,
+          "people": 0.015195,
+          "bicycle": 0.000681,
+          "car": 0.148819,
+          "van": 0.01642,
+          "truck": 0.038753,
+          "tricycle": 0.001572,
           "awning-tricycle": 0.0,
-          "bus": 0.019802,
-          "motor": 0.002256
+          "bus": 0.049505,
+          "motor": 0.016075
         },
-        "boxes_evaluated": 3796,
-        "images_evaluated": 50,
-        "model_sha256": "e83497c9115e8631fe8bd86b6e74df4d40051ece8ae4b79391feaa603625b8a5",
+        "boxes_evaluated": 5631,
+        "images_evaluated": 83,
+        "model_sha256": "6c49987d15dd8e917c6ef5ff866debf648a665f595a607d3f9571f72c2faaf41",
         "is_simulated": false
       },
-      "parameter_l1_delta_from_init": 319.59233,
-      "parameter_l2_delta_from_init": 2.859836,
-      "elapsed_seconds": 144.13
+      "parameter_l1_delta_from_init": 741.217629,
+      "parameter_l2_delta_from_init": 4.715499,
+      "elapsed_seconds": 211.66
     },
     {
       "round": 3,
-      "model_version": "v3_605801fab132",
-      "model_sha256": "605801fab1328e66784e87a49efae36c4623922b24fbab8fa3441a9b45f1945f",
+      "model_version": "v3_825bf5e7c644",
+      "model_sha256": "825bf5e7c6444dcd337ff76088fe55e8024d8d0e8219bcc8ad045e9ff48558ad",
       "successful_clients": 3,
       "expected_clients": 3,
-      "samples_processed": 150,
+      "samples_processed": 382,
       "fit_metrics": {
         "num_successful_clients": 3,
         "num_failed_clients": 0,
-        "total_examples": 150,
-        "train_loss": 5.449699,
-        "box_loss": 2.211701,
-        "cls_loss": 2.180228,
-        "dfl_loss": 1.05777
+        "total_examples": 382,
+        "train_loss": 5.997707,
+        "box_loss": 2.883795,
+        "cls_loss": 2.154076,
+        "dfl_loss": 0.959836
       },
       "client_eval_aggregate": {
         "num_eval_clients": 3,
         "num_eval_failures": 0,
-        "map50": 0.04766673298563282,
-        "map50_95": 0.025309581597076917,
-        "precision": 0.2880335383985811,
-        "recall": 0.05977568300143515
+        "map50": 0.06582418091783226,
+        "map50_95": 0.032070230034075345,
+        "precision": 0.39168717487439014,
+        "recall": 0.08491182045755055
       },
       "global_eval": {
         "loss": null,
         "val_loss": null,
-        "map50": 0.04766673298563283,
-        "map50_95": 0.025309581597076917,
-        "precision": 0.2880335383985811,
-        "recall": 0.05977568300143514,
+        "map50": 0.06582418091783226,
+        "map50_95": 0.032070230034075345,
+        "precision": 0.39168717487439014,
+        "recall": 0.08491182045755055,
         "per_class_map50": {
-          "pedestrian": 0.04616,
-          "people": 0.000759,
-          "bicycle": 0.0,
-          "car": 0.287592,
-          "van": 0.013881,
-          "truck": 0.063912,
-          "tricycle": 0.00013,
-          "awning-tricycle": 0.0,
-          "bus": 0.049505,
-          "motor": 0.014729
+          "pedestrian": 0.064053,
+          "people": 0.036015,
+          "bicycle": 0.003699,
+          "car": 0.327212,
+          "van": 0.034203,
+          "truck": 0.040505,
+          "tricycle": 0.018796,
+          "awning-tricycle": 0.006601,
+          "bus": 0.080308,
+          "motor": 0.04685
         },
         "per_class_ap50": {
-          "pedestrian": 0.04616,
-          "people": 0.000759,
-          "bicycle": 0.0,
-          "car": 0.287592,
-          "van": 0.013881,
-          "truck": 0.063912,
-          "tricycle": 0.00013,
-          "awning-tricycle": 0.0,
-          "bus": 0.049505,
-          "motor": 0.014729
+          "pedestrian": 0.064053,
+          "people": 0.036015,
+          "bicycle": 0.003699,
+          "car": 0.327212,
+          "van": 0.034203,
+          "truck": 0.040505,
+          "tricycle": 0.018796,
+          "awning-tricycle": 0.006601,
+          "bus": 0.080308,
+          "motor": 0.04685
         },
         "per_class_ap50_95": {
-          "pedestrian": 0.017302,
-          "people": 0.000129,
-          "bicycle": 0.0,
-          "car": 0.128369,
-          "van": 0.007092,
-          "truck": 0.049366,
-          "tricycle": 8.2e-05,
-          "awning-tricycle": 0.0,
-          "bus": 0.047525,
-          "motor": 0.00323
+          "pedestrian": 0.020897,
+          "people": 0.008777,
+          "bicycle": 0.0005,
+          "car": 0.150292,
+          "van": 0.01964,
+          "truck": 0.020418,
+          "tricycle": 0.006912,
+          "awning-tricycle": 0.00396,
+          "bus": 0.076348,
+          "motor": 0.012958
         },
-        "boxes_evaluated": 3796,
-        "images_evaluated": 50,
-        "model_sha256": "605801fab1328e66784e87a49efae36c4623922b24fbab8fa3441a9b45f1945f",
+        "boxes_evaluated": 5631,
+        "images_evaluated": 83,
+        "model_sha256": "825bf5e7c6444dcd337ff76088fe55e8024d8d0e8219bcc8ad045e9ff48558ad",
         "is_simulated": false
       },
-      "parameter_l1_delta_from_init": 383.446439,
-      "parameter_l2_delta_from_init": 3.474711,
-      "elapsed_seconds": 124.24
+      "parameter_l1_delta_from_init": 844.301173,
+      "parameter_l2_delta_from_init": 5.126393,
+      "elapsed_seconds": 201.92
     },
     {
       "round": 4,
-      "model_version": "v4_dd8267e70761",
-      "model_sha256": "dd8267e70761668ff249e343f80c02633dcdbb5545f351a00bde68a8165886dc",
+      "model_version": "v4_8f5236690f53",
+      "model_sha256": "8f5236690f5357550c79539fdec4025b721c81f95b986fde662d7f5df6eda012",
       "successful_clients": 3,
       "expected_clients": 3,
-      "samples_processed": 150,
+      "samples_processed": 382,
       "fit_metrics": {
         "num_successful_clients": 3,
         "num_failed_clients": 0,
-        "total_examples": 150,
-        "train_loss": 5.497063,
-        "box_loss": 2.26737,
-        "cls_loss": 2.170877,
-        "dfl_loss": 1.058815
+        "total_examples": 382,
+        "train_loss": 6.010388,
+        "box_loss": 2.854419,
+        "cls_loss": 2.201265,
+        "dfl_loss": 0.954703
       },
       "client_eval_aggregate": {
         "num_eval_clients": 3,
         "num_eval_failures": 0,
-        "map50": 0.04851189249145384,
-        "map50_95": 0.02542521246863032,
-        "precision": 0.31487897412836297,
-        "recall": 0.06420310400183935
+        "map50": 0.0797380331384537,
+        "map50_95": 0.04073787032582111,
+        "precision": 0.2993636153601605,
+        "recall": 0.09909727934199981
       },
       "global_eval": {
         "loss": null,
         "val_loss": null,
-        "map50": 0.048511892491453844,
-        "map50_95": 0.02542521246863032,
-        "precision": 0.31487897412836297,
-        "recall": 0.06420310400183935,
+        "map50": 0.0797380331384537,
+        "map50_95": 0.04073787032582111,
+        "precision": 0.2993636153601605,
+        "recall": 0.09909727934199983,
         "per_class_map50": {
-          "pedestrian": 0.04831,
-          "people": 0.006829,
-          "bicycle": 0.0,
-          "car": 0.281214,
-          "van": 0.011414,
-          "truck": 0.072511,
-          "tricycle": 0.000364,
-          "awning-tricycle": 0.0,
-          "bus": 0.039604,
-          "motor": 0.024872
+          "pedestrian": 0.076482,
+          "people": 0.058988,
+          "bicycle": 0.002519,
+          "car": 0.359964,
+          "van": 0.039241,
+          "truck": 0.062973,
+          "tricycle": 0.021807,
+          "awning-tricycle": 0.004538,
+          "bus": 0.097595,
+          "motor": 0.073273
         },
         "per_class_ap50": {
-          "pedestrian": 0.04831,
-          "people": 0.006829,
-          "bicycle": 0.0,
-          "car": 0.281214,
-          "van": 0.011414,
-          "truck": 0.072511,
-          "tricycle": 0.000364,
-          "awning-tricycle": 0.0,
-          "bus": 0.039604,
-          "motor": 0.024872
+          "pedestrian": 0.076482,
+          "people": 0.058988,
+          "bicycle": 0.002519,
+          "car": 0.359964,
+          "van": 0.039241,
+          "truck": 0.062973,
+          "tricycle": 0.021807,
+          "awning-tricycle": 0.004538,
+          "bus": 0.097595,
+          "motor": 0.073273
         },
         "per_class_ap50_95": {
-          "pedestrian": 0.019034,
-          "people": 0.001394,
-          "bicycle": 0.0,
-          "car": 0.12029,
-          "van": 0.005851,
-          "truck": 0.061598,
-          "tricycle": 0.000124,
-          "awning-tricycle": 0.0,
-          "bus": 0.039604,
-          "motor": 0.006357
+          "pedestrian": 0.025043,
+          "people": 0.016333,
+          "bicycle": 0.000726,
+          "car": 0.171652,
+          "van": 0.022164,
+          "truck": 0.044296,
+          "tricycle": 0.009501,
+          "awning-tricycle": 0.002599,
+          "bus": 0.092786,
+          "motor": 0.022278
         },
-        "boxes_evaluated": 3796,
-        "images_evaluated": 50,
-        "model_sha256": "dd8267e70761668ff249e343f80c02633dcdbb5545f351a00bde68a8165886dc",
+        "boxes_evaluated": 5631,
+        "images_evaluated": 83,
+        "model_sha256": "8f5236690f5357550c79539fdec4025b721c81f95b986fde662d7f5df6eda012",
         "is_simulated": false
       },
-      "parameter_l1_delta_from_init": 439.213724,
-      "parameter_l2_delta_from_init": 3.83726,
-      "elapsed_seconds": 129.64
+      "parameter_l1_delta_from_init": 928.695253,
+      "parameter_l2_delta_from_init": 5.315595,
+      "elapsed_seconds": 194.93
     },
     {
       "round": 5,
-      "model_version": "v5_ca3203d6ae16",
-      "model_sha256": "ca3203d6ae1651e23bd22f65cba33c189abcafc591c6c342d52d2ffcfb4a9f55",
+      "model_version": "v5_49256fa709e8",
+      "model_sha256": "49256fa709e8b27f612b8c8df0f5beef35584b0c549756d421e83b959c152149",
       "successful_clients": 3,
       "expected_clients": 3,
-      "samples_processed": 150,
+      "samples_processed": 382,
       "fit_metrics": {
         "num_successful_clients": 3,
         "num_failed_clients": 0,
-        "total_examples": 150,
-        "train_loss": 5.33074,
-        "box_loss": 2.281785,
-        "cls_loss": 2.003159,
-        "dfl_loss": 1.045796
+        "total_examples": 382,
+        "train_loss": 6.080083,
+        "box_loss": 2.948078,
+        "cls_loss": 2.166059,
+        "dfl_loss": 0.965945
       },
       "client_eval_aggregate": {
         "num_eval_clients": 3,
         "num_eval_failures": 0,
-        "map50": 0.05223606059428749,
-        "map50_95": 0.027533968351849195,
-        "precision": 0.19595388724064244,
-        "recall": 0.07215122402389283
+        "map50": 0.07359361882507306,
+        "map50_95": 0.038066407238566656,
+        "precision": 0.17943152798816867,
+        "recall": 0.10042708866204057
       },
       "global_eval": {
         "loss": null,
         "val_loss": null,
-        "map50": 0.052236060594287495,
-        "map50_95": 0.027533968351849195,
-        "precision": 0.19595388724064242,
-        "recall": 0.07215122402389283,
+        "map50": 0.07359361882507306,
+        "map50_95": 0.038066407238566656,
+        "precision": 0.17943152798816867,
+        "recall": 0.10042708866204057,
         "per_class_map50": {
-          "pedestrian": 0.045074,
-          "people": 0.022885,
-          "bicycle": 0.000261,
-          "car": 0.309104,
-          "van": 0.009795,
-          "truck": 0.071137,
-          "tricycle": 0.002003,
-          "awning-tricycle": 0.0,
-          "bus": 0.039604,
-          "motor": 0.022497
+          "pedestrian": 0.073144,
+          "people": 0.033838,
+          "bicycle": 0.003211,
+          "car": 0.322883,
+          "van": 0.037226,
+          "truck": 0.06489,
+          "tricycle": 0.024847,
+          "awning-tricycle": 0.016064,
+          "bus": 0.106916,
+          "motor": 0.052916
         },
         "per_class_ap50": {
-          "pedestrian": 0.045074,
-          "people": 0.022885,
-          "bicycle": 0.000261,
-          "car": 0.309104,
-          "van": 0.009795,
-          "truck": 0.071137,
-          "tricycle": 0.002003,
-          "awning-tricycle": 0.0,
-          "bus": 0.039604,
-          "motor": 0.022497
+          "pedestrian": 0.073144,
+          "people": 0.033838,
+          "bicycle": 0.003211,
+          "car": 0.322883,
+          "van": 0.037226,
+          "truck": 0.06489,
+          "tricycle": 0.024847,
+          "awning-tricycle": 0.016064,
+          "bus": 0.106916,
+          "motor": 0.052916
         },
         "per_class_ap50_95": {
-          "pedestrian": 0.016181,
-          "people": 0.005608,
-          "bicycle": 0.000104,
-          "car": 0.147286,
-          "van": 0.005645,
-          "truck": 0.054122,
-          "tricycle": 0.000733,
-          "awning-tricycle": 0.0,
-          "bus": 0.039604,
-          "motor": 0.006057
+          "pedestrian": 0.026151,
+          "people": 0.007146,
+          "bicycle": 0.000806,
+          "car": 0.152873,
+          "van": 0.021765,
+          "truck": 0.041099,
+          "tricycle": 0.00949,
+          "awning-tricycle": 0.009301,
+          "bus": 0.098507,
+          "motor": 0.013525
         },
-        "boxes_evaluated": 3796,
-        "images_evaluated": 50,
-        "model_sha256": "ca3203d6ae1651e23bd22f65cba33c189abcafc591c6c342d52d2ffcfb4a9f55",
+        "boxes_evaluated": 5631,
+        "images_evaluated": 83,
+        "model_sha256": "49256fa709e8b27f612b8c8df0f5beef35584b0c549756d421e83b959c152149",
         "is_simulated": false
       },
-      "parameter_l1_delta_from_init": 480.366424,
-      "parameter_l2_delta_from_init": 4.052152,
-      "elapsed_seconds": 129.74
+      "parameter_l1_delta_from_init": 1010.830758,
+      "parameter_l2_delta_from_init": 5.465226,
+      "elapsed_seconds": 188.29
     },
     {
       "round": 6,
-      "model_version": "v6_200f9ac2740f",
-      "model_sha256": "200f9ac2740fa89a9b999fd7a31f0459889cf5a362d4aee5aebc041476a60939",
+      "model_version": "v6_64ce4f441493",
+      "model_sha256": "64ce4f441493938d12e7f1a19b7d0ff0648318e69719ecfa68547daf15542285",
       "successful_clients": 3,
       "expected_clients": 3,
-      "samples_processed": 150,
+      "samples_processed": 382,
       "fit_metrics": {
         "num_successful_clients": 3,
         "num_failed_clients": 0,
-        "total_examples": 150,
-        "train_loss": 5.284168,
-        "box_loss": 2.281013,
-        "cls_loss": 1.959387,
-        "dfl_loss": 1.043768
+        "total_examples": 382,
+        "train_loss": 5.936561,
+        "box_loss": 2.899261,
+        "cls_loss": 2.059843,
+        "dfl_loss": 0.977457
       },
       "client_eval_aggregate": {
         "num_eval_clients": 3,
         "num_eval_failures": 0,
-        "map50": 0.05146410738484191,
-        "map50_95": 0.026255409328084206,
-        "precision": 0.18972928291806562,
-        "recall": 0.07188304224254614
+        "map50": 0.07843796675504235,
+        "map50_95": 0.03864106952509017,
+        "precision": 0.1733808287618238,
+        "recall": 0.1039050781498987
       },
       "global_eval": {
         "loss": null,
         "val_loss": null,
-        "map50": 0.05146410738484192,
-        "map50_95": 0.026255409328084206,
-        "precision": 0.18972928291806565,
-        "recall": 0.07188304224254614,
+        "map50": 0.07843796675504235,
+        "map50_95": 0.03864106952509017,
+        "precision": 0.1733808287618238,
+        "recall": 0.10390507814989872,
         "per_class_map50": {
-          "pedestrian": 0.050417,
-          "people": 0.016006,
-          "bicycle": 0.0,
-          "car": 0.302836,
-          "van": 0.014252,
-          "truck": 0.06327,
-          "tricycle": 0.001878,
-          "awning-tricycle": 0.0,
-          "bus": 0.039604,
-          "motor": 0.026378
+          "pedestrian": 0.083033,
+          "people": 0.053081,
+          "bicycle": 0.002044,
+          "car": 0.339533,
+          "van": 0.039445,
+          "truck": 0.065979,
+          "tricycle": 0.033004,
+          "awning-tricycle": 0.009602,
+          "bus": 0.109569,
+          "motor": 0.049088
         },
         "per_class_ap50": {
-          "pedestrian": 0.050417,
-          "people": 0.016006,
-          "bicycle": 0.0,
-          "car": 0.302836,
-          "van": 0.014252,
-          "truck": 0.06327,
-          "tricycle": 0.001878,
-          "awning-tricycle": 0.0,
-          "bus": 0.039604,
-          "motor": 0.026378
+          "pedestrian": 0.083033,
+          "people": 0.053081,
+          "bicycle": 0.002044,
+          "car": 0.339533,
+          "van": 0.039445,
+          "truck": 0.065979,
+          "tricycle": 0.033004,
+          "awning-tricycle": 0.009602,
+          "bus": 0.109569,
+          "motor": 0.049088
         },
         "per_class_ap50_95": {
-          "pedestrian": 0.018523,
-          "people": 0.003731,
-          "bicycle": 0.0,
-          "car": 0.138956,
-          "van": 0.006433,
-          "truck": 0.052737,
-          "tricycle": 0.000553,
-          "awning-tricycle": 0.0,
-          "bus": 0.035644,
-          "motor": 0.005976
+          "pedestrian": 0.028081,
+          "people": 0.012321,
+          "bicycle": 0.000608,
+          "car": 0.154043,
+          "van": 0.022628,
+          "truck": 0.0426,
+          "tricycle": 0.00989,
+          "awning-tricycle": 0.00524,
+          "bus": 0.099122,
+          "motor": 0.011878
         },
-        "boxes_evaluated": 3796,
-        "images_evaluated": 50,
-        "model_sha256": "200f9ac2740fa89a9b999fd7a31f0459889cf5a362d4aee5aebc041476a60939",
+        "boxes_evaluated": 5631,
+        "images_evaluated": 83,
+        "model_sha256": "64ce4f441493938d12e7f1a19b7d0ff0648318e69719ecfa68547daf15542285",
         "is_simulated": false
       },
-      "parameter_l1_delta_from_init": 522.778893,
-      "parameter_l2_delta_from_init": 4.194007,
-      "elapsed_seconds": 116.82
+      "parameter_l1_delta_from_init": 1089.663128,
+      "parameter_l2_delta_from_init": 5.583796,
+      "elapsed_seconds": 192.62
     }
   ],
-  "parameter_l1_delta": 522.778893,
-  "parameter_l2_delta": 4.194007,
-  "total_federated_elapsed_seconds": 774.13
+  "parameter_l1_delta": 1089.663128,
+  "parameter_l2_delta": 5.583796,
+  "total_federated_elapsed_seconds": 1239.91
 }

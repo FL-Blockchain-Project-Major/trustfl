@@ -45,9 +45,11 @@ class TestRealVisDroneAcceptance(unittest.TestCase):
                     "--local-epochs",
                     os.getenv("FL_LOCAL_EPOCHS", "3"),
                     "--samples-per-client",
-                    os.getenv("FL_SAMPLES_PER_CLIENT", "50"),
+                    os.getenv("FL_SAMPLES_PER_CLIENT", "0"),
                     "--val-samples",
-                    os.getenv("FL_VAL_SAMPLES", "50"),
+                    os.getenv("FL_VAL_SAMPLES", "82"),
+                    "--test-samples",
+                    os.getenv("FL_TEST_SAMPLES", "82"),
                     "--image-size",
                     os.getenv("FL_YOLO_IMAGE_SIZE", "416"),
                     "--batch-size",
@@ -66,7 +68,15 @@ class TestRealVisDroneAcceptance(unittest.TestCase):
             data = json.loads(evidence_file.read_text(encoding="utf-8"))
             self.assertFalse(data["is_simulated"])
             self.assertTrue(data["dataset"]["train_val_disjoint_verified"])
-            self.assertFalse(data["dataset"]["test_partition_present"])
+            self.assertTrue(data["dataset"]["train_val_test_disjoint_verified"])
+            self.assertTrue(data["dataset"]["test_partition_present"])
+            self.assertFalse(data["dataset"]["test_partition_used_for_training_or_selection"])
+            self.assertTrue(
+                data["test_evaluations"]["protocol"]["evaluated_after_all_training"]
+            )
+            self.assertFalse(
+                data["test_evaluations"]["protocol"]["used_for_training_or_model_selection"]
+            )
             self.assertEqual(
                 data["validation_protocol"]["images_evaluated"],
                 data["dataset"]["held_out_val_samples"],
@@ -75,6 +85,26 @@ class TestRealVisDroneAcceptance(unittest.TestCase):
                 data["validation_protocol"]["split_sha256"],
                 data["dataset"]["splits"]["global_val"]["combined_sha256"],
             )
+            test_sha256 = data["test_evaluations"]["protocol"]["split_sha256"]
+            self.assertEqual(
+                test_sha256,
+                data["dataset"]["splits"]["global_test"]["combined_sha256"],
+            )
+            for baseline in ("initial_pretrained", "centralized", "federated_final"):
+                test_result = data["test_evaluations"][baseline]
+                self.assertIsNotNone(test_result)
+                self.assertEqual(
+                    test_result["images_evaluated"],
+                    data["dataset"]["held_out_test_samples"],
+                )
+                self.assertEqual(
+                    len(test_result["per_class_ap50"]),
+                    10,
+                )
+                self.assertEqual(
+                    len(test_result["per_class_ap50_95"]),
+                    10,
+                )
             self.assertEqual(
                 data["model_provenance"]["weights_sha256"],
                 KNOWN_WEIGHT_SHA256["yolov8n.pt"],
