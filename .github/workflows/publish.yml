@@ -127,8 +127,8 @@ jobs:
           docker build -t trustfl-dashboard apps/dashboard
 
       - name: Smoke-test Python imports inside client image
-        # This specifically guards against PYTHONPATH regressions that would
-        # break client-init (python -m trustfl_crypto.provision) at runtime.
+        # This specifically guards against PYTHONPATH regressions in the
+        # provisioner used to create isolated local client identities.
         run: |
           docker run --rm trustfl-client python -m trustfl_crypto.provision --help
           docker run --rm trustfl-client python -c "
@@ -144,18 +144,22 @@ jobs:
       - name: Validate Compose configuration
         run: |
           docker compose config --quiet
+          mkdir -p /tmp/trustfl-contracts /tmp/trustfl-zkp-artifacts
+          printf '{}\n' > /tmp/trustfl-allowlist.json
           TRUSTFL_VERSION=ci \
-          POSTGRES_PASSWORD=ci-db-password \
           API_READ_KEY=ci-read \
           API_WRITE_KEY=ci-write \
           API_ADMIN_KEY=ci-admin \
           DASHBOARD_ACCESS_KEY=ci-dashboard \
-          COORDINATOR_ENROLLMENT_TOKEN=ci-coordinator \
+          DATABASE_URL=postgresql://trustfl:ci-db-password@db.example.test:5432/trustfl \
+          REDIS_URL=rediss://redis.example.test:6379/0 \
+          IPFS_URL=https://ipfs.example.test \
+          COORDINATOR_ALLOWLIST_FILE=/tmp/trustfl-allowlist.json \
           CORS_ALLOWED_ORIGINS=https://dashboard.example.test \
           BLOCKCHAIN_RPC_URL=https://rpc.example.test \
           BLOCKCHAIN_CONTRACTS_DIR=/tmp/trustfl-contracts \
+          ZKP_ARTIFACTS_DIR=/tmp/trustfl-zkp-artifacts \
           COORDINATOR_PRIVATE_KEY=0x1111111111111111111111111111111111111111111111111111111111111111 \
-          FL_DATASET_DIR=/tmp/trustfl-dataset \
           docker compose -f docker-compose.published.yml config --quiet
 
   # ── Publish: build and push all four images to GHCR ─────────────────────

@@ -35,7 +35,11 @@ from pathlib import Path
 from typing import Any
 
 from packages.crypto.trustfl_crypto.canonical import streaming_canonical_sha256_digest
-from packages.crypto.trustfl_crypto.keys import ClientIdentity, EnvironmentIdentityKeyStore
+from packages.crypto.trustfl_crypto.keys import (
+    ClientIdentity,
+    EnvironmentIdentityKeyStore,
+    FileIdentityKeyStore,
+)
 from packages.crypto.trustfl_crypto.signer import UpdateSigner
 
 logger = logging.getLogger(__name__)
@@ -49,6 +53,41 @@ TrainFn = Callable[
     [int, list[list[float]], dict[str, Any]],  # round_id, params, config
     tuple,  # (new_params, num_examples, metrics)
 ]
+
+
+def _is_loopback_host(host: str) -> bool:
+    if host.lower() in ("localhost", "127.0.0.1", "::1") or host.lower().endswith(".localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def validate_coordinator_endpoint(
+    coordinator_url: str,
+    *,
+    environment: str,
+    ca_bundle: str | None,
+) -> None:
+    parsed = urllib.parse.urlparse(coordinator_url)
+    if parsed.scheme not in {"http", "https"} or not parsed.hostname:
+        raise ValueError("Coordinator URL must be an absolute HTTP(S) URL")
+    if parsed.username or parsed.password or parsed.fragment:
+        raise ValueError("Coordinator URL must not contain credentials or a fragment")
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("Coordinator URL has an invalid port") from exc
+
+    if environment.lower() == "production" and parsed.scheme != "https":
+        if parsed.scheme != "http" or not _is_loopback_host(parsed.hostname):
+            raise ValueError(
+                f"Plain HTTP to '{coordinator_url}' is refused in production. "
+                "Configure HTTPS or use a loopback address behind a secure tunnel."
+            )
+    if ca_bundle and not Path(ca_bundle).is_file():
+        raise FileNotFoundError(f"Coordinator CA bundle is missing: {ca_bundle}")
 
 
 class DistributedClientAgent:
@@ -89,16 +128,14 @@ class DistributedClientAgent:
     ) -> None:
         self.client_id = client_id
         self.coordinator_url = coordinator_url.rstrip("/")
-        if os.getenv("ENVIRONMENT", "").lower() == "production":
-            parsed = urllib.parse.urlparse(self.coordinator_url)
-            if parsed.scheme == "http":
-                host = parsed.hostname or ""
-                if not self._is_loopback(host):
-                    raise ValueError(
-                        f"Plain HTTP to '{self.coordinator_url}' is refused"
-                        " in production. Configure TLS (https://) or use a"
-                        " loopback address behind a secure tunnel/proxy."
-                    )
+        self.ca_bundle = (
+            ca_bundle or os.getenv("FL_CA_BUNDLE") or os.getenv("COORDINATOR_CA_BUNDLE")
+        )
+        validate_coordinator_endpoint(
+            self.coordinator_url,
+            environment=os.getenv("ENVIRONMENT", "development"),
+            ca_bundle=self.ca_bundle,
+        )
         self.train_fn = train_fn
         self.poll_interval = poll_interval
         self.max_retries = max_retries
@@ -106,9 +143,6 @@ class DistributedClientAgent:
         self.training_timeout = training_timeout_seconds
         self.connection_timeout = connection_timeout_seconds
         self.federation_id = federation_id
-        self.ca_bundle = (
-            ca_bundle or os.getenv("FL_CA_BUNDLE") or os.getenv("COORDINATOR_CA_BUNDLE")
-        )
         # Identity is durable by default.  Deployments should override this with
         # FL_IDENTITY_PATH (the Compose services mount a per-client key volume).
         # Keeping the client ID in the path prevents accidental key sharing.
@@ -126,9 +160,19 @@ class DistributedClientAgent:
             self.identity = identity
         else:
             if os.getenv("ENVIRONMENT", "development").lower() == "production":
-                if os.getenv("FL_KEY_STORE", "").lower() != "environment":
-                    raise RuntimeError("Production clients require FL_KEY_STORE=environment")
-                self.identity = EnvironmentIdentityKeyStore().load(client_id)
+                key_store = os.getenv("FL_KEY_STORE", "").lower()
+                if key_store == "environment":
+                    self.identity = EnvironmentIdentityKeyStore().load(client_id)
+                elif key_store == "file":
+                    if not identity_path:
+                        raise RuntimeError(
+                            "Production clients using FL_KEY_STORE=file require FL_IDENTITY_PATH"
+                        )
+                    self.identity = FileIdentityKeyStore(Path(identity_path)).load(client_id)
+                else:
+                    raise RuntimeError(
+                        "Production clients require FL_KEY_STORE=file or environment"
+                    )
             else:
                 try:
                     self.identity = ClientIdentity.load_or_generate(client_id, target_identity_path)
@@ -163,12 +207,7 @@ class DistributedClientAgent:
 
     @staticmethod
     def _is_loopback(host: str) -> bool:
-        if host.lower() in ("localhost", "127.0.0.1", "::1"):
-            return True
-        try:
-            return ipaddress.ip_address(host).is_loopback
-        except ValueError:
-            return False
+        return _is_loopback_host(host)
 
     def register(self) -> bool:
         """POST /register; returns True on success."""

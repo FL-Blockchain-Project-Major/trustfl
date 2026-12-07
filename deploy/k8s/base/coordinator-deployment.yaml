@@ -30,31 +30,9 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       terminationGracePeriodSeconds: 60
-      initContainers:
-        - name: wait-for-api
-          image: curlimages/curl:8.10.1
-          command:
-            - sh
-            - -c
-            - |
-              until curl -sf http://trustfl-api:8000/health/ready; do
-                echo "Waiting for API readiness..."; sleep 3
-              done
-          resources:
-            requests:
-              cpu: "50m"
-              memory: "32Mi"
-            limits:
-              cpu: "100m"
-              memory: "64Mi"
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
       containers:
         - name: coordinator
-          image: ghcr.io/fl-blockchain-project-major/trustfl/coordinator  # production overlay pins by immutable sha256 digest
+          image: ghcr.io/sayam-1705/trustfl/coordinator  # production overlay pins by immutable sha256 digest
           imagePullPolicy: Always
           ports:
             - name: http
@@ -79,15 +57,10 @@ spec:
                 secretKeyRef:
                   name: trustfl-coordinator-keys
                   key: private-key
-            - name: COORDINATOR_ENROLLMENT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: trustfl-coordinator-keys
-                  key: enrollment-token
             - name: COORDINATOR_ENROLLMENT_ALLOWLIST
               valueFrom:
-                secretKeyRef:
-                  name: trustfl-coordinator-keys
+                configMapKeyRef:
+                  name: trustfl-client-allowlist
                   key: allowlist-json
             - name: FL_FEDERATION_ID
               valueFrom:
@@ -173,8 +146,9 @@ spec:
               mountPath: /tmp
       volumes:
         - name: zkp-artifacts
-          configMap:
-            name: trustfl-zkp-artifacts
+          persistentVolumeClaim:
+            claimName: trustfl-zkp-artifacts
+            readOnly: true
         - name: contracts
           configMap:
             name: trustfl-contracts

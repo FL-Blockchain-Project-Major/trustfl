@@ -25,7 +25,6 @@ API_READ_KEY="${API_READ_KEY:-trustfl-read-dev}"
 API_WRITE_KEY="${API_WRITE_KEY:-trustfl-write-dev}"
 API_ADMIN_KEY="${API_ADMIN_KEY:-trustfl-admin-dev}"
 DASHBOARD_ACCESS_KEY="${DASHBOARD_ACCESS_KEY:-trustfl-dashboard-dev}"
-COORDINATOR_ENROLLMENT_TOKEN="${COORDINATOR_ENROLLMENT_TOKEN:-trustfl-coordinator-dev}"
 COORDINATOR_HOST_PORT="${COORDINATOR_HOST_PORT:-18100}"
 
 # Use explicit counts if FL_NUM_CLIENTS is set; otherwise test 1, 2, and 3
@@ -225,8 +224,15 @@ run_test() {
   export FL_MIN_CLIENTS="$num_clients"
   export COORDINATOR_HOST_PORT="$COORDINATOR_HOST_PORT"
   export API_READ_KEY API_WRITE_KEY API_ADMIN_KEY DASHBOARD_ACCESS_KEY
-  export COORDINATOR_ENROLLMENT_TOKEN
-  export COORDINATOR_INSECURE_DEV_AUTH=true
+  local client_index client_profile
+  local -a client_profiles=()
+  for ((client_index = 1; client_index <= num_clients; client_index++)); do
+    printf -v client_profile 'client-%03d' "$client_index"
+    client_profiles+=("$client_profile")
+  done
+  local IFS=,
+  export COMPOSE_PROFILES="${client_profiles[*]}"
+  export COORDINATOR_INSECURE_DEV_AUTH=false
   export FL_DATASET_DIR="${FL_DATASET_DIR:-./datasets/sample}"
 
   local cleanup_done=0

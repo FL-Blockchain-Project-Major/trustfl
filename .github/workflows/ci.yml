@@ -309,22 +309,24 @@ jobs:
 
       - name: Validate Compose configuration
         run: |
-          mkdir -p /tmp/trustfl-contracts /tmp/trustfl-dataset /tmp/trustfl-zkp-artifacts
+          mkdir -p /tmp/trustfl-contracts /tmp/trustfl-zkp-artifacts
+          printf '{}\n' > /tmp/trustfl-allowlist.json
           python scripts/deploy.py validate --profile development
           TRUSTFL_VERSION=ci \
-          POSTGRES_PASSWORD=ci-db-password \
           API_READ_KEY=ci-read \
           API_WRITE_KEY=ci-write \
           API_ADMIN_KEY=ci-admin \
           CLIENT_KEY_STORE=secret_manager \
           DASHBOARD_ACCESS_KEY=ci-dashboard \
-          COORDINATOR_ENROLLMENT_TOKEN=ci-coordinator \
+          DATABASE_URL=postgresql://trustfl:ci-db-password@db.example.test:5432/trustfl \
+          REDIS_URL=rediss://redis.example.test:6379/0 \
+          IPFS_URL=https://ipfs.example.test \
+          COORDINATOR_ALLOWLIST_FILE=/tmp/trustfl-allowlist.json \
           CORS_ALLOWED_ORIGINS=https://dashboard.example.test \
           BLOCKCHAIN_RPC_URL=https://rpc.example.test \
           BLOCKCHAIN_CONTRACTS_DIR=/tmp/trustfl-contracts \
           ZKP_ARTIFACTS_DIR=/tmp/trustfl-zkp-artifacts \
           COORDINATOR_PRIVATE_KEY=0x1111111111111111111111111111111111111111111111111111111111111111 \
-          FL_DATASET_DIR=/tmp/trustfl-dataset \
           python scripts/deploy.py validate --profile published
 
   compose-e2e:
@@ -360,10 +362,11 @@ jobs:
           export COMPOSE_PROJECT_NAME="trustfl-ci-${GITHUB_RUN_ID}"
           export COORDINATOR_HOST_PORT=18100
           export API_AUTH_REQUIRED=true API_READ_KEY=ci-read API_WRITE_KEY=ci-write API_ADMIN_KEY=ci-admin
-          export DASHBOARD_ACCESS_KEY=ci-dashboard COORDINATOR_ENROLLMENT_TOKEN=ci-coordinator
+          export DASHBOARD_ACCESS_KEY=ci-dashboard
           export FL_DATASET_DIR=./datasets/sample
           export FL_NUM_CLIENTS=3
           export FL_MIN_CLIENTS=3
+          export COMPOSE_PROFILES=client-001,client-002,client-003
           # These must be set explicitly here so they are NOT inherited from any
           # .env file that may exist in the checkout (e.g. from a developer's
           # local Scenario 1 run that sets FL_FEDERATION_ID=fed-visdrone-local
@@ -377,10 +380,7 @@ jobs:
           # clients and three signed rounds within the E2E job budget.
           export FL_YOLO_IMAGE_SIZE=64
           export FL_YOLO_BATCH_SIZE=2
-          # Compose's generated client keys are intentionally ephemeral.  The
-          # E2E lifecycle therefore uses the documented explicit dev-only
-          # enrollment compatibility mode; production never inherits this.
-          export COORDINATOR_INSECURE_DEV_AUTH=true
+          export COORDINATOR_INSECURE_DEV_AUTH=false
 
           cleanup() {
             local status=$?
@@ -624,7 +624,7 @@ jobs:
             'FL_YOLO_BATCH_SIZE=2' \
             'FL_POLL_INTERVAL_SECONDS=3.0' \
             'COORDINATOR_REQUIRE_SIGNATURES=true' \
-            'COORDINATOR_INSECURE_DEV_AUTH=true' \
+            'COORDINATOR_INSECURE_DEV_AUTH=false' \
             > .env
           echo "Written CI .env (first line check):"
           head -1 .env | cat -A

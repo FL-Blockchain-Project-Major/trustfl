@@ -362,6 +362,7 @@ class TestPhase13ProductionAcceptance(unittest.TestCase):
                         {
                             "ENVIRONMENT": "production",
                             "FL_CLIENT_ID": cid,
+                            "FL_KEY_STORE": "file",
                             "FL_IDENTITY_PATH": str(cdir / "private.pem"),
                             "FL_KEYS_DIR": str(cdir / "keys"),
                             "FL_COORDINATOR_URL": https_url,

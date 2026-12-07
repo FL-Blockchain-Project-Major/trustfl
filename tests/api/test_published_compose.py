@@ -12,15 +12,19 @@ def test_published_compose_is_fail_closed_for_production():
     assert "${API_WRITE_KEY:?API_WRITE_KEY must be set}" in compose
     assert "${API_ADMIN_KEY:?API_ADMIN_KEY must be set}" in compose
     assert "${COORDINATOR_PRIVATE_KEY:?COORDINATOR_PRIVATE_KEY must be set}" in compose
-    assert "${COORDINATOR_ENROLLMENT_TOKEN:?COORDINATOR_ENROLLMENT_TOKEN must be set}" in compose
+    assert "${DATABASE_URL:?DATABASE_URL must point to an external PostgreSQL service}" in compose
+    assert "${REDIS_URL:?REDIS_URL must point to an external Redis service}" in compose
+    assert "${IPFS_URL:?IPFS_URL must point to an external IPFS service}" in compose
+    assert "${COORDINATOR_ALLOWLIST_FILE:?COORDINATOR_ALLOWLIST_FILE must contain public client keys}" in compose
     assert "${BLOCKCHAIN_RPC_URL:?BLOCKCHAIN_RPC_URL must be set}" in compose
     assert (
         "${BLOCKCHAIN_CONTRACTS_DIR:?BLOCKCHAIN_CONTRACTS_DIR must point to a directory containing contracts.json}"
         in compose
     )
-    assert "${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}" in compose
     assert "${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS must be set}" in compose
-    assert "${FL_DATASET_DIR:?FL_DATASET_DIR must point to the client dataset}" in compose
+    assert "COORDINATOR_INSECURE_DEV_AUTH=false" in compose
+    assert "COORDINATOR_REQUIRE_SIGNATURES=true" in compose
+    assert "COORDINATOR_REQUIRE_ZKP=true" in compose
 
 
 def test_published_compose_does_not_provision_development_blockchain():
@@ -32,6 +36,51 @@ def test_published_compose_does_not_provision_development_blockchain():
     assert "trustfl-read-dev" not in compose
     assert "trustfl-write-dev" not in compose
     assert "trustfl-admin-dev" not in compose
+
+
+def test_published_compose_uses_external_services_and_no_shared_client_secrets():
+    import yaml
+
+    data = yaml.safe_load(PUBLISHED_COMPOSE.read_text())
+    services = data["services"]
+    assert not {"db", "ipfs", "redis", "client", "client-init"} & services.keys()
+    coordinator = services["coordinator"]
+    coordinator_env = "\n".join(coordinator["environment"])
+    assert "ENVIRONMENT=production" in coordinator_env
+    assert "COORDINATOR_ENROLLMENT_TOKEN" not in coordinator_env
+    assert "COORDINATOR_ENROLLMENT_ALLOWLIST_FILE=/etc/trustfl/allowlist.json" in coordinator_env
+    assert any("COORDINATOR_ALLOWLIST_FILE" in mount for mount in coordinator["volumes"])
+    assert not any("client_keys" in mount or "private.pem" in mount for mount in coordinator["volumes"])
+    assert "depends_on" not in coordinator
+    assert "depends_on" not in services["api"]
+
+
+def test_development_compose_isolates_each_client_private_key_volume():
+    import yaml
+
+    compose_path = PUBLISHED_COMPOSE.parent / "docker-compose.yml"
+    data = yaml.safe_load(compose_path.read_text())
+    services = data["services"]
+    provision_command = services["client-init"]["command"]
+    assert "--client-key-root /var/lib/trustfl/private" in provision_command
+    assert "client_004=/var/lib" not in provision_command
+    private_volumes = {f"client_{index:03d}_keys" for index in range(1, 5)}
+    coordinator_mounts = services["coordinator"]["volumes"]
+    assert any("client_public:" in mount for mount in coordinator_mounts)
+    assert not any(any(volume in mount for volume in private_volumes) for mount in coordinator_mounts)
+
+    for index in range(1, 5):
+        client_id = f"client_{index:03d}"
+        client = services[f"client-{index:03d}"]
+        private_mounts = [
+            mount for mount in client["volumes"] if any(volume in mount for volume in private_volumes)
+        ]
+        assert private_mounts == [
+            f"client_{index:03d}_keys:/var/lib/trustfl/keys/{client_id}:ro"
+        ]
+        assert client["environment"]["FL_CLIENT_ID"] == client_id
+        assert client["profiles"] == [f"client-{index:03d}"]
+        assert "COORDINATOR_ENROLLMENT_TOKEN" not in client["environment"]
 
 
 def test_published_compose_provisions_zkp_artifacts_for_api_and_coordinator():
@@ -59,12 +108,10 @@ def test_compose_service_urls_and_host_ports_are_overridable():
     development = (PUBLISHED_COMPOSE.parent / "docker-compose.yml").read_text()
     published = PUBLISHED_COMPOSE.read_text()
 
+    for name in ("DATABASE_URL", "IPFS_URL", "REDIS_URL"):
+        assert f"${{{name}:-" in development
+        assert f"${{{name}:?" in published
     for compose in (development, published):
-        assert "${DATABASE_URL:-" in compose
-        assert "${IPFS_URL:-" in compose
-        assert "${IPFS_API_URL:-" in compose
-        assert "${REDIS_URL:-" in compose
-        assert "${FL_COORDINATOR_URL:-http://coordinator:8100}" in compose
         assert "${INTERNAL_API_URL:-http://api:8000}" in compose
         assert "${API_BIND_ADDRESS:-127.0.0.1}" in compose
         assert "${COORDINATOR_BIND_ADDRESS:-127.0.0.1}" in compose

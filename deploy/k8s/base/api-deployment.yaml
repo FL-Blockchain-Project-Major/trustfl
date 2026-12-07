@@ -33,7 +33,7 @@ spec:
       terminationGracePeriodSeconds: 30
       containers:
         - name: api
-          image: ghcr.io/fl-blockchain-project-major/trustfl/api  # production overlay pins by immutable sha256 digest
+          image: ghcr.io/sayam-1705/trustfl/api  # production overlay pins by immutable sha256 digest
           imagePullPolicy: Always
           ports:
             - name: http
@@ -74,6 +74,10 @@ spec:
                 configMapKeyRef:
                   name: trustfl-config
                   key: ipfs-url
+            - name: STORAGE_BACKEND
+              value: ipfs
+            - name: IPFS_MIN_REPLICAS
+              value: "2"
             - name: WEB3_PROVIDER_URI
               valueFrom:
                 configMapKeyRef:

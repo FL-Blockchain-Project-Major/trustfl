@@ -93,43 +93,50 @@ Or point `FL_DATASET_DIR` in `.env` to your own VisDrone-format dataset.
 ### 4. Start the Stack
 
 ```bash
-# Default: 2 federated clients
-docker compose up --build
-
-# Custom client count (e.g. 3 clients):
-FL_NUM_CLIENTS=3 FL_MIN_CLIENTS=3 docker compose up --build
+# Default local federation: three isolated client identities
+FL_NUM_CLIENTS=3 FL_MIN_CLIENTS=3 \
+COMPOSE_PROFILES=client-001,client-002,client-003 \
+  docker compose up --build
 ```
 
-Services start in dependency order (`db` → `ipfs` → `hardhat` → `contract-deployer` → `api` → `client-init` → `coordinator` → `client` ×N).
+Each local Compose client has a distinct private-key volume; the coordinator
+mounts only the public enrollment allowlist. This remains a single-host
+demonstration with shared datasets, not evidence of independent data ownership.
 The dashboard is accessible at http://localhost:3000 once services are healthy.
+See [Manual Deployment Setup](docs/MANUAL_DEPLOYMENT_SETUP.md) for client
+identity setup and independent production deployments.
 
 ### 5. Published Images (Clean-machine deployment)
 
 Pre-built images are published to GitHub Container Registry (GHCR). The
 published stack is a strict production template: it requires pinned image
-versions, real secrets, a deployed contract manifest, an external EVM RPC
-endpoint, and a real dataset path. Use the regular `docker compose` stack for
-the local Hardhat demo.
+versions, real secrets, a deployed contract manifest, external PostgreSQL,
+Redis, IPFS and EVM RPC endpoints, and a public client allowlist. It does not
+start databases or clients. Use the regular `docker compose` stack for the
+local Hardhat demo.
 
 ```bash
 export TRUSTFL_VERSION=0.1.0
-export POSTGRES_PASSWORD="$(openssl rand -hex 32)"
 export API_READ_KEY="$(openssl rand -hex 32)"
 export API_WRITE_KEY="$(openssl rand -hex 32)"
 export API_ADMIN_KEY="$(openssl rand -hex 32)"
 export DASHBOARD_ACCESS_KEY="$(openssl rand -hex 32)"
-export COORDINATOR_ENROLLMENT_TOKEN="$(openssl rand -hex 32)"
+export DATABASE_URL='postgresql+psycopg://user:password@db.example.com:5432/trustfl?sslmode=require'
+export REDIS_URL='rediss://default:password@redis.example.com:6379/0'
+export IPFS_URL=https://ipfs.example.com
+export COORDINATOR_ALLOWLIST_FILE=/srv/trustfl/allowlist.json
 export CORS_ALLOWED_ORIGINS=https://dashboard.example.com
 export BLOCKCHAIN_RPC_URL=https://your-evm-rpc.example
 export BLOCKCHAIN_CONTRACTS_DIR=/srv/trustfl/contracts
 export COORDINATOR_PRIVATE_KEY=0x...
-export FL_DATASET_DIR=/srv/trustfl/dataset
 docker compose -f docker-compose.published.yml pull
-docker compose -f docker-compose.published.yml up
+docker compose -f docker-compose.published.yml up -d
 ```
 
 `BLOCKCHAIN_CONTRACTS_DIR` must contain the deployed `contracts.json` manifest.
-The published stack does not start Hardhat or deploy contracts automatically.
+The published stack does not start local database services, provision client
+keys, run clients, or start Hardhat. Keep API credentials and the coordinator
+signing key in a secret manager, not in shell history or committed files.
 
 ### 6. Monitor & Shutdown
 

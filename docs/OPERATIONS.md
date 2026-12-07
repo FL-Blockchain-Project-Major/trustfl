@@ -97,11 +97,11 @@ The following remain deployment responsibilities or deferred capabilities:
   service when running another federation.
 # Operations security notes
 
-The coordinator requires Ed25519 signatures by default. In a deployed stack set
-`COORDINATOR_ENROLLMENT_TOKEN` to a high-entropy secret; clients send it as a
-Bearer credential for registration, heartbeats, and update submission. A token
-is deliberately optional only in explicit `ENVIRONMENT=development` to keep the
-local in-process examples usable.
+The coordinator requires per-client Ed25519 signatures and an operator-managed
+public-key allowlist. Production enrollment uses a signed proof of possession;
+there is no shared production enrollment token. The legacy token flow is
+development-only and requires explicitly enabling
+`COORDINATOR_INSECURE_DEV_AUTH`; never enable it in production.
 
 Set `API_AUTH_REQUIRED=true` with distinct `API_READ_KEY`, `API_WRITE_KEY`, and
 `API_ADMIN_KEY`. The dashboard server proxy uses the read key internally and
@@ -111,9 +111,11 @@ proxy when it is published.
 `FL_MAX_NUM_EXAMPLES_PER_UPDATE` (default 1,000,000) caps client-reported
 sample counts before FedAvg, limiting a single client’s influence. A round with
 fewer than `FL_MIN_CLIENTS` accepted updates is recorded as `FAILED`, never
-finalized. Persist client private keys on the per-client Compose volumes; key
-rotation must be an authenticated re-registration and should retain an
-old-key signature audit trail.
+finalized. Keep one private key per client host and never mount private keys
+into the coordinator. API lifecycle/key-rotation records do not currently
+hot-synchronize with the coordinator's in-memory or restored request-key
+registry; do not treat an API update or coordinator restart alone as immediate
+revocation or completed end-to-end key rotation.
 
 Production coordinator admission requires a verified ZKP before storage,
 aggregation, or blockchain submission. Do not treat a stored proof’s validity
@@ -148,10 +150,12 @@ base64-encoded Ed25519 public keys.  Example:
 }
 ```
 
-Set this environment variable on the coordinator.  Only listed clients may
-register; any attempt from an unknown ID or with a mismatched key is rejected.
-`COORDINATOR_INSECURE_DEV_AUTH=true` bypasses this check -- use only in
-disposable development environments.
+Set `COORDINATOR_ENROLLMENT_ALLOWLIST` or
+`COORDINATOR_ENROLLMENT_ALLOWLIST_FILE` on the coordinator. Published Compose
+uses `COORDINATOR_ALLOWLIST_FILE` as a host path and mounts the public-only JSON
+file read-only. Only listed clients with matching signed proof of possession
+may register. `COORDINATOR_INSECURE_DEV_AUTH=true` bypasses this check; use
+only in disposable development environments.
 
 ## Quorum and abort behaviour
 

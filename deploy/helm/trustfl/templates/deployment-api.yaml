@@ -84,6 +84,10 @@ spec:
                   key: cors-allowed-origins
             - name: CLIENT_KEY_STORE
               value: {{ .Values.api.env.CLIENT_KEY_STORE | quote }}
+            - name: STORAGE_BACKEND
+              value: {{ .Values.api.env.STORAGE_BACKEND | quote }}
+            - name: IPFS_MIN_REPLICAS
+              value: {{ .Values.api.env.IPFS_MIN_REPLICAS | quote }}
             - name: API_LEGACY_AUTH_COMPAT
               value: {{ .Values.api.env.API_LEGACY_AUTH_COMPAT | quote }}
             - name: CLIENT_ENROLLMENT_AUTO_APPROVE

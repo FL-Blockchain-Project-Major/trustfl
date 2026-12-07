@@ -52,7 +52,7 @@ def validate_image_immutability(errors: list[str]) -> None:
     # 4. K8s base deployment: must not hardcode :latest
     for dep_file in ("api-deployment.yaml", "coordinator-deployment.yaml"):
         dep_text = (K8S_BASE / dep_file).read_text(encoding="utf-8")
-        if re.search(r"image:\s*ghcr\.io/fl-blockchain-project-major/trustfl/\w+:latest", dep_text):
+        if re.search(r"image:\s*ghcr\.io/sayam-1705/trustfl/\w+:latest", dep_text):
             errors.append(f"K8s base manifest {dep_file} hardcodes ':latest' image tag")
 
 

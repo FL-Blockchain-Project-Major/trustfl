@@ -24,7 +24,11 @@ Result: **13 passed in 242.16s**. These tests establish single-host process, TLS
 - The public release list is empty. No root `LICENSE`/`LICENCE` file is tracked in this checkout; licensing remains unresolved. GitHub branch-protection settings could not be verified because the local GitHub CLI is unauthenticated.
 - The supply-chain job passed, including repository/Helm Trivy scans and the Gitleaks history scan. The tracked ZKP `.wasm`/`.zkey` runtime artifacts are explicitly allowlisted in `.gitignore`; no model checkpoint files were found in the tracked-suffix check.
 
-## Phase 3B Portability Remediation — Current Worktree
+## Phase 3B Portability Remediation — Earlier Baseline
+
+This section records the earlier Phase 3B baseline. Its “current worktree”
+validation snapshot was superseded by the Phase 3B.1 identity-isolation
+changes documented below.
 
 The current worktree adds provider-neutral Compose lifecycle and endpoint
 preflight commands in `scripts/deploy.py`, externalizes Compose host binds and
@@ -69,13 +73,80 @@ and independently hosted acceptance.
 | API container and Compose lifecycle | API image build did not finish under available disk capacity; Compose E2E not rerun for this worktree | **NOT VERIFIED** |
 | Independent-host WAN | No separately hosted machines or routed WAN acceptance run was available | **NOT EXECUTED** |
 
-**Phase 3B acceptance remains INCOMPLETE.** Local tests establish the process
-path and configuration checks, but they do not prove the current API container
-build, current Compose E2E lifecycle, or independent-host WAN operation. Do not
-advance to Phase 4 or report WAN acceptance as passed until those gates are
-executed on suitable infrastructure.
+**Phase 3B acceptance was INCOMPLETE at that baseline.** Local tests establish
+the process path and configuration checks, but they do not prove the API
+container build, Compose E2E lifecycle, or independent-host WAN operation.
 
 ---
+
+## Phase 3B.1 — Deployment Portability and Identity Isolation — 2026-12-07
+
+This section supersedes the earlier baseline for the current uncommitted
+worktree.
+
+### Root causes addressed
+
+- Production clients previously could reach identity loading without an
+  explicit identity-store mode. Production startup now requires a stable client
+  ID, an explicit file or environment key store, HTTPS for remote coordinators,
+  and the required ZKP artifacts.
+- Local Compose provisioning previously coupled client private keys and public
+  enrollment data. Provisioning now writes the public allowlist separately and
+  gives each client its own private-key volume; the configured client count
+  determines which identities are created.
+- Published Compose previously bundled local infrastructure and enrollment
+  compatibility settings. It now runs only the API, coordinator, and dashboard
+  against external services, with production coordinator checks enabled.
+- Kubernetes ConfigMaps cannot hold the repository's ZKP WASM artifact because
+  it exceeds the 1 MiB ConfigMap limit. Kubernetes and Helm now expect a
+  pre-provisioned, read-only ZKP-artifact PVC. Image references were aligned
+  with the release registry namespace.
+- API enrollment retries for the same client ID, federation, and public key
+  are idempotent; substituting another identity for an existing ID conflicts.
+
+The integration suite initially exposed a missing `FL_KEY_STORE=file` setting
+in its production client-process fixture. The fixture was corrected, and the
+affected real multi-process TLS/ZKP/YOLO test passed on rerun.
+
+### Current-worktree validation
+
+- `.venv/bin/pytest -q -rA`: **343 passed, 1 skipped** (exit code 0). The
+  skipped test is the opt-in genuine VisDrone acceptance test; this run did not
+  set `TRUSTFL_RUN_REAL_VISDRONE=1` with `datasets/raw/visdrone` present.
+- `.venv/bin/pytest tests/integration/distributed/test_phase13_production_acceptance.py::TestPhase13ProductionAcceptance::test_multiprocess_tls_zkp_yolo_full_lifecycle -v -s`:
+  **1 passed in 115.71s**.
+- Focused deployment/API/Compose regression tests: **25 passed**.
+- Ruff, deployment-configuration validation, supply-chain validation, both
+  Compose configuration checks, workflow YAML parsing, shell syntax checks,
+  and `git diff --check` passed.
+- `scripts/render_k8s.py` could not render the production overlay:
+  **Kustomize and kubectl are not installed**. Helm is also unavailable, so
+  neither Kustomize nor Helm rendering was verified.
+- No container image build or Compose E2E lifecycle was run for this worktree.
+  At validation time the filesystem had only 2.1 GB free (99% used), so
+  heavyweight image builds were avoided.
+- No GitHub Actions run was started for these local changes. Run
+  [47833177658](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/47833177658)
+  remains evidence for the earlier Phase 2 commit only; it is not CI evidence
+  for this worktree.
+- Independent-host WAN acceptance was not executed.
+
+### Phase 3B.1 acceptance matrix
+
+| Gate | Evidence | Status |
+|---|---|---|
+| Client identity isolation and enrollment behavior | Focused tests and complete Python suite passed | **PASS — local tests** |
+| Development and published Compose configuration | Both Compose configurations validated | **PASS — configuration only** |
+| Full Python tests | 343 passed; opt-in VisDrone acceptance skipped | **PASS — with stated skip** |
+| Kubernetes/Helm render | Required rendering tools unavailable | **NOT VERIFIED** |
+| Container builds and Compose E2E | Not run under current disk constraints | **NOT VERIFIED** |
+| Current-worktree GitHub Actions | No run started | **NOT VERIFIED** |
+| Independent-host WAN | No separately hosted acceptance run | **NOT EXECUTED** |
+
+**Phase 3B.1 acceptance remains INCOMPLETE.** Local configuration and Python
+tests do not establish rendered Kubernetes/Helm resources, container-build or
+Compose E2E behavior, current CI status, or WAN operation. Do not advance to
+Phase 4 or report those gates as passed.
 
 ## 1. Deployment Topology Distinction
 

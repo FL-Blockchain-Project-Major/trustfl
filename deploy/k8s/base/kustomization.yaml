@@ -8,6 +8,7 @@ resources:
   - configmap.yaml
   - api-deployment.yaml
   - coordinator-deployment.yaml
+  - dashboard-deployment.yaml
   - network-policies.yaml
   - ingress.yaml
 

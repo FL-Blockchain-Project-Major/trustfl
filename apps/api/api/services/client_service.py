@@ -28,10 +28,22 @@ class ClientService:
             raise HTTPException(
                 status.HTTP_404_NOT_FOUND, f"Federation '{payload.federation_id}' not found"
             )
-        if self.repo.get(payload.id):
-            raise HTTPException(
-                status.HTTP_409_CONFLICT, f"Client '{payload.id}' already registered"
+        existing = self.repo.get(payload.id)
+        if existing:
+            if (
+                existing.federation_id != payload.federation_id
+                or existing.public_key_b64 != payload.public_key_b64
+            ):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"Client '{payload.id}' is already bound to another identity",
+                )
+            logger.info(
+                "Client %s is already enrolled in federation %s; returning existing record",
+                payload.id,
+                payload.federation_id,
             )
+            return existing
         if self.repo.get_by_public_key(payload.public_key_b64):
             raise HTTPException(status.HTTP_409_CONFLICT, "Public key is already enrolled")
         if os.getenv("ENVIRONMENT", "development").lower() == "production":

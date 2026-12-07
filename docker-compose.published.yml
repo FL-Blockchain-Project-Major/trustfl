@@ -1,20 +1,19 @@
 # TrustFL – Published-image Compose Stack
 #
-# Uses pre-built images from GHCR for the Python application services
-# (api, coordinator, client, dashboard).  The blockchain infrastructure
-# (hardhat, contract-deployer) still requires local source files from
-# ./packages/contracts because smart contracts must be compiled and deployed
-# to a fresh Hardhat network each run.
+# Uses pre-built images from GHCR for the API, coordinator, and dashboard.
+# Clients are started independently on their own hosts with their own dataset
+# and private key; this file never provisions or mounts client private keys.
 #
 # ── Quickstart ────────────────────────────────────────────────────────────────
 #   export TRUSTFL_VERSION=0.1.0    # pinned release tag
 #   cp .env.example .env            # edit production secrets and endpoints
 #   docker compose -f docker-compose.published.yml pull
-#   docker compose -f docker-compose.published.yml up
+#   docker compose -f docker-compose.published.yml up -d
 #
 # ── Prerequisites on the host ─────────────────────────────────────────────────
+#   - External PostgreSQL, Redis, IPFS, and EVM JSON-RPC endpoints
 #   - A deployed contract manifest at BLOCKCHAIN_CONTRACTS_DIR/contracts.json
-#   - A directory set as FL_DATASET_DIR (raw VisDrone images + annotations)
+#   - A public-only client allowlist at COORDINATOR_ALLOWLIST_FILE
 #
 # ── What is NOT required ──────────────────────────────────────────────────────
 #   - Python, Node.js, pip, npm, or any build toolchain
@@ -25,7 +24,7 @@
 # .github/workflows/publish.yml.
 #
 # ── Image namespace ───────────────────────────────────────────────────────────
-#   ghcr.io/sayam-1705/trustfl/{api,coordinator,client,dashboard}:<version>
+#   ghcr.io/sayam-1705/trustfl/{api,coordinator,dashboard}:<version>
 #   Use TRUSTFL_VERSION=latest only for development; pin a semver tag in
 #   production so deployments are reproducible.
 
@@ -42,57 +41,6 @@ services:
     command:
       - "--config.file=/etc/prometheus/prometheus.yml"
       - "--storage.tsdb.path=/prometheus"
-    depends_on:
-      api:
-        condition: service_started
-
-  db:
-    image: postgres:15-alpine
-    environment:
-      POSTGRES_USER: ${POSTGRES_USER:-trustfl}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
-      POSTGRES_DB: ${POSTGRES_DB:-trustfl}
-    ports:
-      - "${DATABASE_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432"
-    volumes:
-      - db_data:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-trustfl} -d $${POSTGRES_DB:-trustfl}"]
-      interval: 5s
-      timeout: 5s
-      retries: 5
-    deploy:
-      replicas: ${API_REPLICAS:-2}
-      resources:
-        limits:
-          cpus: "2.0"
-          memory: 1G
-        reservations:
-          cpus: "0.25"
-          memory: 256M
-
-  ipfs:
-    image: ipfs/kubo:v0.32.1
-    ports:
-      - "${IPFS_GATEWAY_BIND_ADDRESS:-127.0.0.1}:${IPFS_GATEWAY_HOST_PORT:-8081}:8080"
-    volumes:
-      - ipfs_data:/data/ipfs
-    healthcheck:
-      test: ["CMD", "wget", "--post-data=", "-qO-", "http://localhost:5001/api/v0/id"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-
-  redis:
-    image: redis:7.4-alpine
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 5
 
   api:
     image: ghcr.io/sayam-1705/trustfl/api:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
@@ -106,11 +54,14 @@ services:
       - API_LEGACY_AUTH_COMPAT=false
       - CLIENT_ENROLLMENT_AUTO_APPROVE=false
       - CLIENT_KEY_STORE=${CLIENT_KEY_STORE:?CLIENT_KEY_STORE must be kms or secret_manager}
-      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@${DATABASE_HOST:-db}:${DATABASE_PORT:-5432}/${POSTGRES_DB:-trustfl}}
-      - IPFS_URL=${IPFS_URL:-http://ipfs:5001}
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL must point to an external PostgreSQL service}
+      - IPFS_URL=${IPFS_URL:?IPFS_URL must point to an external IPFS service}
+      - IPFS_API_URL=${IPFS_URL:?IPFS_URL must point to an external IPFS service}
+      - IPFS_MIN_REPLICAS=${IPFS_MIN_REPLICAS:-2}
+      - STORAGE_BACKEND=ipfs
       - WEB3_PROVIDER_URI=${BLOCKCHAIN_RPC_URL:?BLOCKCHAIN_RPC_URL must be set}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS must be set}
-      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      - REDIS_URL=${REDIS_URL:?REDIS_URL must point to an external Redis service}
       - COORDINATOR_REQUIRE_ZKP=true
       - ZKP_VERIFY_COMMAND=node /app/packages/zkp/src/verify-cli.js
       - ZKP_ARTIFACTS_DIR=/zkp-artifacts
@@ -118,53 +69,31 @@ services:
       - ${ZKP_ARTIFACTS_DIR:?ZKP_ARTIFACTS_DIR must contain the pinned ZKP artifacts}:/zkp-artifacts:ro
     ports:
       - "${API_BIND_ADDRESS:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
-    depends_on:
-      db:
-        condition: service_healthy
-      ipfs:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "import json, urllib.request; d=json.loads(urllib.request.urlopen('http://localhost:8000/health/ready').read()); assert d.get('status')=='ready', d"]
       interval: 10s
       timeout: 5s
       retries: 5
 
-  client-init:
-    image: ghcr.io/sayam-1705/trustfl/client:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
-    command: >
-      python -m trustfl_crypto.provision
-        --keys-dir /var/lib/trustfl/keys
-        --num-clients ${FL_NUM_CLIENTS:-2}
-        --min-clients ${FL_MIN_CLIENTS:-2}
-    environment:
-      - FL_NUM_CLIENTS=${FL_NUM_CLIENTS:-2}
-      - FL_MIN_CLIENTS=${FL_MIN_CLIENTS:-2}
-      - FL_KEYS_DIR=/var/lib/trustfl/keys
-    volumes:
-      - client_keys:/var/lib/trustfl/keys
-    restart: "no"
-
   coordinator:
     image: ghcr.io/sayam-1705/trustfl/coordinator:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
     environment:
+      - ENVIRONMENT=production
       - FL_FEDERATION_ID=${FL_FEDERATION_ID:-fed-default}
       - COORDINATOR_REQUIRE_SIGNATURES=true
       - COORDINATOR_REQUIRE_ZKP=true
       - ZKP_VERIFY_COMMAND=node /app/packages/zkp/src/verify-cli.js
       - ZKP_ARTIFACTS_DIR=/zkp-artifacts
-      - COORDINATOR_ENROLLMENT_TOKEN=${COORDINATOR_ENROLLMENT_TOKEN:?COORDINATOR_ENROLLMENT_TOKEN must be set}
-      - COORDINATOR_ENROLLMENT_ALLOWLIST_FILE=/var/lib/trustfl/keys/allowlist.json
-      - COORDINATOR_INSECURE_DEV_AUTH=${COORDINATOR_INSECURE_DEV_AUTH:-false}
+      - COORDINATOR_ENROLLMENT_ALLOWLIST_FILE=/etc/trustfl/allowlist.json
+      - COORDINATOR_INSECURE_DEV_AUTH=false
       - FL_MIN_CLIENTS=${FL_MIN_CLIENTS:-2}
       - FL_NUM_CLIENTS=${FL_NUM_CLIENTS:-2}
       - FL_NUM_ROUNDS=${FL_NUM_ROUNDS:-3}
       - FL_MAX_UPDATE_NORM=${FL_MAX_UPDATE_NORM:-1.0}
       - COORDINATOR_PORT=8100
-      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@${DATABASE_HOST:-db}:${DATABASE_PORT:-5432}/${POSTGRES_DB:-trustfl}}
-      - IPFS_URL=${IPFS_URL:-http://ipfs:5001}
-      - IPFS_API_URL=${IPFS_API_URL:-http://ipfs:5001}
+      - DATABASE_URL=${DATABASE_URL:?DATABASE_URL must point to an external PostgreSQL service}
+      - IPFS_URL=${IPFS_URL:?IPFS_URL must point to an external IPFS service}
+      - IPFS_API_URL=${IPFS_URL:?IPFS_URL must point to an external IPFS service}
       - STORAGE_BACKEND=ipfs
       - BLOCKCHAIN_ENABLED=true
       - BLOCKCHAIN_RPC_URL=${BLOCKCHAIN_RPC_URL:?BLOCKCHAIN_RPC_URL must be set}
@@ -172,7 +101,7 @@ services:
       - COORDINATOR_PRIVATE_KEY=${COORDINATOR_PRIVATE_KEY:?COORDINATOR_PRIVATE_KEY must be set}
     volumes:
       - ${BLOCKCHAIN_CONTRACTS_DIR:?BLOCKCHAIN_CONTRACTS_DIR must point to a directory containing contracts.json}:/contracts-deployments:ro
-      - client_keys:/var/lib/trustfl/keys:ro
+      - ${COORDINATOR_ALLOWLIST_FILE:?COORDINATOR_ALLOWLIST_FILE must contain public client keys}:/etc/trustfl/allowlist.json:ro
       - ${ZKP_ARTIFACTS_DIR:?ZKP_ARTIFACTS_DIR must contain the pinned ZKP artifacts}:/zkp-artifacts:ro
     ports:
       - "${COORDINATOR_BIND_ADDRESS:-127.0.0.1}:${COORDINATOR_HOST_PORT:-8100}:8100"
@@ -182,17 +111,8 @@ services:
       timeout: 3s
       retries: 12
       start_period: 5s
-    depends_on:
-      db:
-        condition: service_healthy
-      api:
-        condition: service_healthy
-      ipfs:
-        condition: service_healthy
-      client-init:
-        condition: service_completed_successfully
     deploy:
-      replicas: ${COORDINATOR_REPLICAS:-1}
+      replicas: 1
       resources:
         limits:
           cpus: "2.0"
@@ -200,30 +120,6 @@ services:
         reservations:
           cpus: "0.25"
           memory: 512M
-
-  client:
-    image: ghcr.io/sayam-1705/trustfl/client:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
-    environment:
-      - FL_CLIENT_ID=auto
-      - FL_NUM_CLIENTS=${FL_NUM_CLIENTS:-2}
-      - FL_KEYS_DIR=/var/lib/trustfl/keys
-      - FL_FEDERATION_ID=${FL_FEDERATION_ID:-fed-default}
-      - FL_COORDINATOR_URL=${FL_COORDINATOR_URL:-http://coordinator:8100}
-      - COORDINATOR_ENROLLMENT_TOKEN=${COORDINATOR_ENROLLMENT_TOKEN:?COORDINATOR_ENROLLMENT_TOKEN must be set}
-      - FL_DATASET_DIR=/data/dataset
-      - FL_LOCAL_EPOCHS=${FL_LOCAL_EPOCHS:-1}
-      - FL_MAX_SAMPLES=${FL_MAX_SAMPLES:-50}
-      - FL_POLL_INTERVAL_SECONDS=${FL_POLL_INTERVAL_SECONDS:-3.0}
-    volumes:
-      - client_keys:/var/lib/trustfl/keys
-      - ${FL_DATASET_DIR:?FL_DATASET_DIR must point to the client dataset}:/data/dataset:ro
-    depends_on:
-      coordinator:
-        condition: service_healthy
-      client-init:
-        condition: service_completed_successfully
-    deploy:
-      replicas: ${FL_NUM_CLIENTS:-2}
 
   dashboard:
     image: ghcr.io/sayam-1705/trustfl/dashboard:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
@@ -234,13 +130,6 @@ services:
       - DASHBOARD_ACCESS_KEY=${DASHBOARD_ACCESS_KEY:?DASHBOARD_ACCESS_KEY must be set}
     ports:
       - "${DASHBOARD_BIND_ADDRESS:-127.0.0.1}:${DASHBOARD_HOST_PORT:-3000}:3000"
-    depends_on:
-      api:
-        condition: service_healthy
 
 volumes:
-  db_data:
-  ipfs_data:
-  redis_data:
-  client_keys:
   prometheus_data:

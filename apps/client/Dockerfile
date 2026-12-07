@@ -22,7 +22,16 @@ RUN pip install --no-cache-dir -r requirements.txt && \
 # directory must appear on the path.  The repo root alone is insufficient.
 ENV PYTHONPATH=/app/packages/crypto:/app/packages/ml_core:/app/packages/schemas:/app/packages/storage:/app/packages/fl_core:/app/packages/blockchain:/app/packages/observability:/app/packages/zkp:/app
 RUN useradd --create-home --uid 10001 trustfl && \
-    mkdir -p /var/lib/trustfl/keys && \
+    mkdir -p \
+        /var/lib/trustfl/keys/client_001 \
+        /var/lib/trustfl/keys/client_002 \
+        /var/lib/trustfl/keys/client_003 \
+        /var/lib/trustfl/keys/client_004 \
+        /var/lib/trustfl/private/client_001 \
+        /var/lib/trustfl/private/client_002 \
+        /var/lib/trustfl/private/client_003 \
+        /var/lib/trustfl/private/client_004 \
+        /var/lib/trustfl/public && \
     chown -R trustfl:trustfl /app /var/lib/trustfl
 USER trustfl
 CMD ["python", "apps/client/main.py"]

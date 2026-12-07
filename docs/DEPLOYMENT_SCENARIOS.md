@@ -6,6 +6,11 @@ This document provides production-ready, step-by-step instructions for orchestra
 2. **[Scenario B: Different Devices, Same Network (Local Area Network / On-Premise LAN)](#scenario-b-different-devices-under-same-network-lan)**
 3. **[Scenario C: Different Devices, Different Networks (Wide Area Network / Internet / Edge-to-Cloud)](#scenario-c-different-devices-under-different-networks-wan--internet)**
 
+For the current production provisioning procedure, use
+[Manual Deployment Setup](MANUAL_DEPLOYMENT_SETUP.md). The guidance below
+includes local and historical network scenarios; only report a topology as
+accepted when it has been run on that topology.
+
 ---
 
 ## 🏛 TrustFL Network Topology & Traffic Flow
@@ -127,7 +132,10 @@ Use Scenario A for local algorithm validation, debugging, and single-server cont
 
 ### Method A1: Automated Docker Compose (Recommended)
 
-The root `docker-compose.yml` launches PostgreSQL, IPFS, a local Hardhat blockchain, contract deployer, FastAPI control plane, coordinator, dashboard, and 2 simulated clients.
+The root `docker-compose.yml` launches local PostgreSQL, IPFS, Hardhat,
+contract deployment, API, coordinator, and dashboard. Edge client services use
+separate profiles and distinct key volumes. This local stack is a protocol
+demonstration with shared host data, not evidence of independent data ownership.
 
 #### Step 1: Initialize Environment
 ```bash
@@ -138,8 +146,9 @@ Ensure `.env` contains:
 ENVIRONMENT=development
 COORDINATOR_PORT=8100
 FL_MIN_CLIENTS=2
+FL_NUM_CLIENTS=2
 FL_NUM_ROUNDS=3
-COORDINATOR_INSECURE_DEV_AUTH=true
+COORDINATOR_INSECURE_DEV_AUTH=false
 STORAGE_BACKEND=ipfs
 BLOCKCHAIN_ENABLED=true
 ```
@@ -148,7 +157,8 @@ BLOCKCHAIN_ENABLED=true
 
 ```bash
 .venv/bin/python scripts/deploy.py validate --profile development
-.venv/bin/python scripts/deploy.py up --profile development --project-name trustfl-local
+COMPOSE_PROFILES=client-001,client-002 \
+  .venv/bin/python scripts/deploy.py up --profile development --project-name trustfl-local
 ```
 
 #### Step 3: Verify Container Health
@@ -156,7 +166,9 @@ BLOCKCHAIN_ENABLED=true
 ```bash
 .venv/bin/python scripts/deploy.py health --profile development --project-name trustfl-local
 ```
-All services (`db`, `ipfs`, `hardhat`, `contract-deployer`, `api`, `coordinator`, `client-1`, `client-2`, `dashboard`) should show `healthy` or `exited (0)` for the contract deployer.
+The selected services (`db`, `ipfs`, `hardhat`, `contract-deployer`, `api`,
+`coordinator`, `client-001`, `client-002`, and `dashboard`) should show
+`healthy` or `exited (0)` for the contract deployer and identity provisioner.
 
 #### Step 4: Inspect Live Training Logs
 ```bash
@@ -165,8 +177,8 @@ docker compose logs -f coordinator
 You will observe:
 ```text
 coordinator | Coordinator running: 0.0.0.0:8100 min_clients=2 num_rounds=3
-client-1    | [client_001] Registered with coordinator.
-client-2    | [client_002] Registered with coordinator.
+client-001 | [client_001] Registered with coordinator.
+client-002 | [client_002] Registered with coordinator.
 coordinator | Round 1 started.
 coordinator | Round 1 aggregated successfully.
 ...

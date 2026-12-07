@@ -67,7 +67,14 @@ spec:
     - Ingress
     - Egress
   ingress:
-    # FL clients connect to the coordinator
+    # Independently hosted clients reach the TLS ingress controller.
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 8100
+    # In-cluster FL clients may connect directly.
     - from:
         - podSelector:
             matchLabels:
@@ -95,6 +102,39 @@ spec:
     - ports:
         - port: 443
         - port: 8545
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: trustfl-dashboard-netpol
+  namespace: trustfl
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: trustfl-dashboard
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports:
+        - port: 3000
+  egress:
+    - to: []
+      ports:
+        - port: 53
+          protocol: UDP
+        - port: 53
+          protocol: TCP
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: trustfl-api
+      ports:
+        - port: 8000
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy

@@ -1,7 +1,7 @@
 apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 
-bases:
+resources:
   - ../../base
 
 namespace: trustfl
@@ -41,16 +41,26 @@ patches:
       - op: replace
         path: /spec/tls/0/hosts/0
         value: "${DASHBOARD_HOST}"
+  - target:
+      kind: Ingress
+      name: trustfl-coordinator
+    patch: |-
+      - op: replace
+        path: /spec/rules/0/host
+        value: "${COORDINATOR_HOST}"
+      - op: replace
+        path: /spec/tls/0/hosts/0
+        value: "${COORDINATOR_HOST}"
 
 # Pin images to immutable sha256 digests for production.
 # Mutable tags like 'latest' or bare branch names are strictly rejected.
-# Example: ghcr.io/fl-blockchain-project-major/trustfl/api@sha256:<digest>
+# Example: ghcr.io/sayam-1705/trustfl/api@sha256:<digest>
 images:
-  - name: ghcr.io/fl-blockchain-project-major/trustfl/api
+  - name: ghcr.io/sayam-1705/trustfl/api
     digest: "${API_IMAGE_DIGEST}"
-  - name: ghcr.io/fl-blockchain-project-major/trustfl/coordinator
+  - name: ghcr.io/sayam-1705/trustfl/coordinator
     digest: "${COORDINATOR_IMAGE_DIGEST}"
-  - name: ghcr.io/fl-blockchain-project-major/trustfl/client
+  - name: ghcr.io/sayam-1705/trustfl/client
     digest: "${CLIENT_IMAGE_DIGEST}"
-  - name: ghcr.io/fl-blockchain-project-major/trustfl/dashboard
+  - name: ghcr.io/sayam-1705/trustfl/dashboard
     digest: "${DASHBOARD_IMAGE_DIGEST}"

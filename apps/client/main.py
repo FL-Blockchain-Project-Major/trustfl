@@ -42,13 +42,19 @@ for _pkg in ("packages/crypto", "packages/ml_core", "packages/schemas"):
     if _app_p not in sys.path:
         sys.path.insert(0, _app_p)
 
-from trustfl_crypto.keys import ClientIdentity  # noqa: E402
+from trustfl_crypto.keys import (  # noqa: E402
+    ClientIdentity,
+    EnvironmentIdentityKeyStore,
+    FileIdentityKeyStore,
+)
 from trustfl_crypto.provision import claim_client_identity  # noqa: E402
 from trustfl_ml.dataset import (  # noqa: E402
     DatasetValidationError,
     VisDroneParser,
     resolve_and_validate_dataset,
 )
+
+from apps.client.network.agent import validate_coordinator_endpoint  # noqa: E402
 
 
 def _env(name: str, default: str) -> str:
@@ -61,6 +67,55 @@ def _int_env(name: str, default: int) -> int:
 
 def _float_env(name: str, default: float) -> float:
     return float(os.environ.get(name, default))
+
+
+def _validate_production_client_configuration(
+    coordinator_url: str,
+    ca_bundle: str | None,
+) -> None:
+    validate_coordinator_endpoint(
+        coordinator_url,
+        environment="production",
+        ca_bundle=ca_bundle,
+    )
+    artifacts_dir = os.getenv("ZKP_ARTIFACTS_DIR", "")
+    if not artifacts_dir:
+        raise RuntimeError("Production clients require ZKP_ARTIFACTS_DIR")
+    required_artifacts = (
+        "update_commitment.wasm",
+        "update_commitment.zkey",
+        "verification_key.json",
+    )
+    missing = [name for name in required_artifacts if not (Path(artifacts_dir) / name).is_file()]
+    if missing:
+        raise FileNotFoundError(
+            f"Production ZKP artifacts are missing from {artifacts_dir}: {', '.join(missing)}"
+        )
+
+
+def _load_client_identity(
+    client_id: str,
+    *,
+    keys_dir: str,
+    identity_path: str,
+    environment: str,
+) -> ClientIdentity:
+    if environment == "production":
+        if not client_id or client_id.lower() == "auto":
+            raise RuntimeError("Production clients require an explicit FL_CLIENT_ID")
+        key_store = os.getenv("FL_KEY_STORE", "").lower()
+        if key_store == "environment":
+            return EnvironmentIdentityKeyStore().load(client_id)
+        if key_store == "file":
+            if not identity_path:
+                raise RuntimeError("FL_KEY_STORE=file requires FL_IDENTITY_PATH in production")
+            return FileIdentityKeyStore(Path(identity_path)).load(client_id)
+        raise RuntimeError("Production clients require FL_KEY_STORE=file or environment")
+
+    client_keys_dir = Path(keys_dir) / client_id
+    client_keys_dir.mkdir(parents=True, exist_ok=True)
+    key_path = Path(identity_path) if identity_path else client_keys_dir / "private.pem"
+    return ClientIdentity.load_or_generate(client_id, key_path)
 
 
 def _build_train_fn(
@@ -291,6 +346,16 @@ def main() -> None:
         logger.error("FL_ALLOW_SYNTHETIC_TRAINING / --allow-synthetic is forbidden in production.")
         sys.exit(1)
 
+    ca_bundle = args.ca_bundle or _env("FL_CA_BUNDLE", "")
+    if environment == "production":
+        try:
+            _validate_production_client_configuration(args.coordinator, ca_bundle or None)
+            if not args.client_id or args.client_id.lower() == "auto":
+                raise RuntimeError("Production clients require an explicit FL_CLIENT_ID")
+        except (FileNotFoundError, RuntimeError, ValueError) as exc:
+            logger.error("Production client configuration is invalid: %s", exc)
+            sys.exit(1)
+
     # 1. Identity acquisition (explicit vs dynamic slot claiming)
     lock_handle = None
     if not args.client_id or args.client_id.lower() == "auto":
@@ -309,12 +374,16 @@ def main() -> None:
             sys.exit(1)
     else:
         client_id = args.client_id
-        client_keys_dir = Path(args.keys_dir) / client_id
-        client_keys_dir.mkdir(parents=True, exist_ok=True)
-        key_path = (
-            Path(args.identity_path) if args.identity_path else client_keys_dir / "private.pem"
-        )
-        identity = ClientIdentity.load_or_generate(client_id, key_path)
+        try:
+            identity = _load_client_identity(
+                client_id,
+                keys_dir=args.keys_dir,
+                identity_path=args.identity_path,
+                environment=environment,
+            )
+        except Exception as exc:
+            logger.error("Failed to load client identity: %s", exc)
+            sys.exit(1)
 
     logger.info("Using client identity %s (public key: %s)", client_id, identity.public_key_b64)
 
@@ -408,7 +477,7 @@ def main() -> None:
         logger.error("Failed to initialize client training pipeline: %s", exc)
         sys.exit(1)
 
-    from network.agent import DistributedClientAgent
+    from apps.client.network.agent import DistributedClientAgent
 
     agent = DistributedClientAgent(
         client_id=client_id,
@@ -418,7 +487,7 @@ def main() -> None:
         connection_timeout_seconds=_float_env("FL_CONNECTION_TIMEOUT_SECONDS", 60.0),
         federation_id=args.federation_id,
         identity=identity,
-        ca_bundle=args.ca_bundle or None,
+        ca_bundle=ca_bundle or None,
     )
 
     def _shutdown(signum, _frame):  # noqa: ANN001

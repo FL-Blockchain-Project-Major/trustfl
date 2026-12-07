@@ -16,6 +16,7 @@ import logging
 import os
 import sys
 import uuid
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -70,15 +71,18 @@ def provision_client_identities(
     num_clients: int,
     min_clients: int | None = None,
     base_client_id: str = "client",
+    client_key_dirs: Mapping[str, Path | str] | None = None,
 ) -> dict[str, str]:
     """
     Provision persistent signing identities for num_clients workers and write allowlist.json.
 
     For each client slot client_001 .. client_{num_clients:03d}:
-    - Loads existing Ed25519 private key from <keys_dir>/<client_id>/private.pem if present.
-    - Generates a fresh Ed25519 private key and writes it with 0600 permissions if not present.
-    - Gathers base64 public key for coordinator enrollment allowlisting.
+    - Loads or creates that client's private key in its configured key directory.
+    - Gathers its public key for coordinator enrollment allowlisting.
     - Writes <keys_dir>/allowlist.json atomically with 0644 permissions.
+
+    When client_key_dirs is supplied, each client key can be written to a
+    separate mounted directory while keys_dir contains only public enrollment data.
 
     Returns:
         Dictionary mapping client_id to base64 public key.
@@ -87,12 +91,39 @@ def provision_client_identities(
     root = Path(keys_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
 
+    client_ids = {f"{base_client_id}_{i:03d}" for i in range(1, num_c + 1)}
+    configured_dirs = {
+        client_id: Path(path).resolve() for client_id, path in (client_key_dirs or {}).items()
+    }
+    if unknown_ids := configured_dirs.keys() - client_ids:
+        raise ValueError(f"Unknown client IDs in client_key_dirs: {', '.join(sorted(unknown_ids))}")
+    if client_key_dirs is not None and configured_dirs.keys() != client_ids:
+        raise ValueError("client_key_dirs must provide a private directory for every configured client")
+    resolved_dirs = [
+        configured_dirs.get(client_id, root / client_id) for client_id in sorted(client_ids)
+    ]
+    if len(set(resolved_dirs)) != len(resolved_dirs):
+        raise ValueError("Each client must have a distinct private key directory")
+    if client_key_dirs is not None:
+        for index, key_dir in enumerate(resolved_dirs):
+            if root == key_dir or root in key_dir.parents or key_dir in root.parents:
+                raise ValueError(
+                    "Private key directories must be separate from the public allowlist directory"
+                )
+            if any(
+                other in key_dir.parents or key_dir in other.parents
+                for other in resolved_dirs[index + 1 :]
+            ):
+                raise ValueError("Private key directories must not overlap")
+
     allowlist: dict[str, str] = {}
     for i in range(1, num_c + 1):
         cid = f"{base_client_id}_{i:03d}"
-        client_dir = root / cid
+        client_dir = configured_dirs.get(cid, root / cid)
         client_dir.mkdir(parents=True, exist_ok=True)
         key_file = client_dir / "private.pem"
+        if key_file.exists() and key_file.stat().st_mode & 0o077:
+            raise PermissionError(f"private key file must not be group/world accessible: {key_file}")
 
         identity = ClientIdentity.load_or_generate(cid, key_file)
         allowlist[cid] = identity.public_key_b64
@@ -184,19 +215,47 @@ def main() -> None:
         default=int(os.environ.get("FL_MIN_CLIENTS", 2)),
         help="Minimum required clients for federation quorum",
     )
+    key_directory_options = parser.add_mutually_exclusive_group()
+    key_directory_options.add_argument(
+        "--client-key-dir",
+        action="append",
+        default=[],
+        metavar="CLIENT_ID=PATH",
+        help="Optional isolated private-key directory for a client; repeat per client",
+    )
+    key_directory_options.add_argument(
+        "--client-key-root",
+        type=Path,
+        help="Root directory for isolated client keys; each active client gets a subdirectory",
+    )
     args = parser.parse_args()
 
     try:
+        client_key_dirs: dict[str, Path] | None = None
+        if args.client_key_root:
+            private_root = args.client_key_root.resolve()
+            client_key_dirs = {
+                f"client_{index:03d}": private_root / f"client_{index:03d}"
+                for index in range(1, args.num_clients + 1)
+            }
+        for item in args.client_key_dir:
+            if client_key_dirs is None:
+                client_key_dirs = {}
+            client_id, separator, path = item.partition("=")
+            if not separator or not client_id or not path or client_id in client_key_dirs:
+                raise ValueError("--client-key-dir must be unique CLIENT_ID=PATH entries")
+            client_key_dirs[client_id] = Path(path)
         allowlist = provision_client_identities(
             keys_dir=args.keys_dir,
             num_clients=args.num_clients,
             min_clients=args.min_clients,
+            client_key_dirs=client_key_dirs,
         )
         print(f"Successfully provisioned {len(allowlist)} client identities:")
         for cid, pub in allowlist.items():
             print(f"  {cid}: {pub}")
-    except ValueError as exc:
-        logger.error("Configuration validation failed: %s", exc)
+    except (OSError, ValueError) as exc:
+        logger.error("Identity provisioning failed: %s", exc)
         sys.exit(1)
 
 

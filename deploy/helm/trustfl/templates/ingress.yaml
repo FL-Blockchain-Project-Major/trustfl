@@ -1,4 +1,4 @@
-{{- if or .Values.api.ingress.enabled .Values.dashboard.ingress.enabled }}
+{{- if or .Values.api.ingress.enabled .Values.dashboard.ingress.enabled .Values.coordinator.ingress.enabled }}
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
@@ -18,7 +18,7 @@ metadata:
       more_set_headers "Referrer-Policy: strict-origin-when-cross-origin";
       more_set_headers "Strict-Transport-Security: max-age=31536000; includeSubDomains";
 spec:
-  ingressClassName: {{ .Values.api.ingress.className | default "nginx" }}
+  ingressClassName: {{ .Values.coordinator.ingress.className | default .Values.api.ingress.className | default "nginx" }}
   tls:
     {{- if .Values.api.ingress.enabled }}
     - hosts:
@@ -29,6 +29,11 @@ spec:
     - hosts:
         - {{ .Values.dashboard.ingress.host }}
       secretName: {{ .Values.dashboard.ingress.tlsSecretName }}
+    {{- end }}
+    {{- if .Values.coordinator.ingress.enabled }}
+    - hosts:
+        - {{ .Values.coordinator.ingress.host }}
+      secretName: {{ .Values.coordinator.ingress.tlsSecretName }}
     {{- end }}
   rules:
     {{- if .Values.api.ingress.enabled }}
@@ -54,5 +59,17 @@ spec:
                 name: {{ include "trustfl.fullname" . }}-dashboard
                 port:
                   number: {{ .Values.dashboard.service.port }}
+    {{- end }}
+    {{- if .Values.coordinator.ingress.enabled }}
+    - host: {{ .Values.coordinator.ingress.host }}
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: {{ include "trustfl.fullname" . }}-coordinator
+                port:
+                  number: {{ .Values.coordinator.service.port }}
     {{- end }}
 {{- end }}

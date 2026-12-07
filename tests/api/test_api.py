@@ -45,6 +45,14 @@ def test_federation_lifecycle():
     assert response.status_code == 200
     data = response.json()["data"]
     assert data["id"] == "client_1"
+    enrollment_id = data["enrollment_id"]
+
+    retry = client.post("/clients/", json=client_payload)
+    assert retry.status_code == 200
+    assert retry.json()["data"]["enrollment_id"] == enrollment_id
+
+    changed_identity = {**client_payload, "public_key_b64": "different_public_key"}
+    assert client.post("/clients/", json=changed_identity).status_code == 409
 
     # 4. Create Round
     round_payload = {"federation_id": "fed_test_1", "round_number": 1, "model_version": "v1.0"}

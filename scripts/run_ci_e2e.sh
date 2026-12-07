@@ -27,17 +27,18 @@ trap cleanup EXIT
 export COMPOSE_PROJECT_NAME="trustfl-ci-local"
 export COORDINATOR_HOST_PORT=18100
 export API_AUTH_REQUIRED=true API_READ_KEY=ci-read API_WRITE_KEY=ci-write API_ADMIN_KEY=ci-admin
-export DASHBOARD_ACCESS_KEY=ci-dashboard COORDINATOR_ENROLLMENT_TOKEN=ci-coordinator
+export DASHBOARD_ACCESS_KEY=ci-dashboard
 export FL_DATASET_DIR=./datasets/sample
 export FL_NUM_CLIENTS=3
 export FL_MIN_CLIENTS=3
+export COMPOSE_PROFILES=client-001,client-002,client-003
 export FL_FEDERATION_ID=fed-default
 export FL_NUM_ROUNDS=3
 export FL_MAX_CLIENT_WEIGHT_SHARE=0.5
 export FL_MAX_UPDATE_NORM=1.0
 export FL_YOLO_IMAGE_SIZE=64
 export FL_YOLO_BATCH_SIZE=2
-export COORDINATOR_INSECURE_DEV_AUTH=true
+export COORDINATOR_INSECURE_DEV_AUTH=false
 
 http_get() {
   local url="$1"

@@ -8,7 +8,7 @@
 
 # -- Global image settings
 global:
-  imageRegistry: "ghcr.io/fl-blockchain-project-major/trustfl"
+  imageRegistry: "ghcr.io/sayam-1705/trustfl"
   # Production REQUIRES an immutable sha256 digest (e.g. sha256:1234567890abcdef...).
   # Mutable tags like 'latest' are strictly rejected by templates and validation gates.
   imageDigest: ""
@@ -33,6 +33,8 @@ api:
     API_LEGACY_AUTH_COMPAT: "false"
     CLIENT_ENROLLMENT_AUTO_APPROVE: "false"
     CLIENT_KEY_STORE: secret_manager
+    STORAGE_BACKEND: ipfs
+    IPFS_MIN_REPLICAS: "2"
   # Secret references (Kubernetes Secrets provisioned by External Secrets Operator / Vault)
   existingSecret: "trustfl-api-keys"
   databaseSecret: "trustfl-db"
@@ -67,7 +69,14 @@ coordinator:
     STORAGE_BACKEND: ipfs
     BLOCKCHAIN_ENABLED: "true"
   existingSecret: "trustfl-coordinator-keys"
+  allowlistConfigMap: "trustfl-client-allowlist"
+  zkpArtifactsClaim: "trustfl-zkp-artifacts"
   databaseSecret: "trustfl-db"
+  ingress:
+    enabled: true
+    className: nginx
+    host: coordinator.trustfl.example.com
+    tlsSecretName: trustfl-coordinator-tls
   service:
     type: ClusterIP
     port: 8100
@@ -103,9 +112,9 @@ config:
   flMinClients: "3"
   flNumClients: "3"
   flNumRounds: "3"
-  blockchainRpcUrl: "https://rpc.trustfl.example.com"
-  ipfsUrl: "http://ipfs:5001"
-  corsAllowedOrigins: "https://dashboard.trustfl.example.com"
+  blockchainRpcUrl: ""
+  ipfsUrl: ""
+  corsAllowedOrigins: ""
 
 # -- Network policies
 networkPolicy:

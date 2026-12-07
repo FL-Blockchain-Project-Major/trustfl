@@ -1,9 +1,10 @@
 # TrustFL Production Deployment Guide
 
-> **Status:** Deployment infrastructure ready. External dependencies (managed PostgreSQL,
-> Redis, blockchain RPC endpoint, IPFS pinning service, container registry) must be
-> provisioned separately before go-live. No horizontal scalability or HA is claimed without
-> demonstrated multi-instance tests in your target environment.
+> **Status:** Deployment manifests are templates and require operator-provisioned external
+> dependencies, secrets, TLS, a public-only client allowlist, and a read-only ZKP artifact
+> volume before they can start. Follow [Manual Deployment Setup](../MANUAL_DEPLOYMENT_SETUP.md)
+> for the current end-to-end provisioning sequence. No WAN acceptance or HA is claimed
+> without tests in the target environment.
 
 ---
 
@@ -33,9 +34,9 @@ TrustFL requires these external services to be provisioned **before** deployment
 | **Blockchain RPC** | Any EVM-compatible endpoint | Two providers recommended for failover. Infura, Alchemy, or self-hosted |
 | **IPFS / Artifact Storage** | Pinning service (Pinata, Web3.Storage) or replicated IPFS cluster | Local IPFS is development-only |
 | **Container Registry** | GHCR, ECR, or GCR | Images published by the CI pipeline |
-| **Secrets Manager** | GCP Secret Manager, AWS Secrets Manager, or HashiCorp Vault | Private keys and bearer tokens must never be in env vars or ConfigMaps |
+| **Secrets Manager** | GCP Secret Manager, AWS Secrets Manager, or HashiCorp Vault | Prefer an external secrets controller for Kubernetes; never put secret values in ConfigMaps or Helm values |
 | **TLS Certificates** | cert-manager + Let's Encrypt or managed cert service | Required for HTTPS ingress |
-| **DNS** | A/CNAME records for `api.` and `dashboard.` subdomains | |
+| **DNS** | A/CNAME records for `api.`, `coordinator.`, and `dashboard.` hostnames | |
 
 ---
 
@@ -51,12 +52,17 @@ to source control or baked into container images.
 | `API_READ_KEY` | Bearer token for read-scoped API access | 90 days |
 | `API_WRITE_KEY` | Bearer token for write-scoped API access | 90 days |
 | `API_ADMIN_KEY` | Bearer token for administrative API access | 30 days |
-| `COORDINATOR_PRIVATE_KEY` | Ed25519/ECDSA private key for update signing | On compromise only; planned annually |
-| `COORDINATOR_ENROLLMENT_TOKEN` | Shared token for client enrollment | 30 days |
-| `COORDINATOR_ENROLLMENT_ALLOWLIST` | JSON map of `{client_id: base64_public_key}` | On client provisioning |
+| `COORDINATOR_PRIVATE_KEY` | EVM signing private key used by the coordinator for contract transactions | On compromise only |
+| Edge client private key | One unique Ed25519 PEM key per client host; never copied to the API/coordinator | On compromise or planned rotation |
 | `DASHBOARD_ACCESS_KEY` | Bearer token for dashboard proxy access | 90 days |
 | `DATABASE_URL` | PostgreSQL connection string with credentials | On password rotation |
 | `REDIS_URL` | Redis connection string with password | 90 days |
+
+`COORDINATOR_ENROLLMENT_ALLOWLIST` is public enrollment data, not a secret. It is
+provided as a public-only JSON ConfigMap/file and maps client IDs to base64
+Ed25519 public keys. `CLIENT_KEY_STORE` configures API-side key-management
+behavior; independent client processes instead use `FL_KEY_STORE=file` or
+`FL_KEY_STORE=environment`.
 
 ### Key injection for Kubernetes
 
@@ -113,7 +119,7 @@ All release images are signed with Cosign. Verify before pulling:
 
 ```bash
 export TRUSTFL_VERSION=0.1.0
-export IMAGE_REGISTRY=ghcr.io/fl-blockchain-project-major/trustfl
+export IMAGE_REGISTRY=ghcr.io/sayam-1705/trustfl
 
 for service in api coordinator client dashboard; do
   cosign verify \
@@ -143,36 +149,72 @@ Update your Kustomize overlay or Helm values to use `@sha256:<digest>`.
 
 - `kubectl` configured for your cluster
 - `kustomize` v5+ or `kubectl kustomize`
-- Secrets provisioned (§2)
-- Namespace does not already exist (Kustomize creates it)
+- Namespace `trustfl` created before pre-provisioning Secrets, ConfigMaps, TLS,
+  and storage; the Kustomize base also declares this namespace
+- External Secrets Operator or equivalent secrets provisioned (§2)
 
-### Deploy with Kustomize
+### Prepare prerequisites and deploy with Kustomize
+
+The manifests reference externally provisioned Kubernetes objects. Create
+namespace `trustfl`, the named Secrets, the public allowlist/contract
+ConfigMaps, and the `trustfl-zkp-artifacts` PVC before deploying. The ZKP
+`update_commitment.wasm` is larger than Kubernetes' 1 MiB ConfigMap limit, so
+do not package ZKP files in a ConfigMap. See the manual guide for the PVC
+population procedure and exact object keys. Create the three TLS Secrets before
+applying the Deployments.
 
 ```bash
-# Review what will be applied
-kubectl kustomize deploy/k8s/overlays/production | less
+# Render with validated hostnames, endpoints and immutable per-image digests.
+# The script uses a temporary copy and does not rewrite the overlay.
+export API_HOST=api.example.com
+export COORDINATOR_HOST=coordinator.example.com
+export DASHBOARD_HOST=dashboard.example.com
+export BLOCKCHAIN_RPC_URL=https://rpc.example.com
+export CORS_ALLOWED_ORIGINS=https://dashboard.example.com
+export IPFS_URL=https://ipfs.example.com
+export API_IMAGE_DIGEST='sha256:<actual-64-lowercase-hex-digest>'
+export COORDINATOR_IMAGE_DIGEST='sha256:<actual-64-lowercase-hex-digest>'
+export CLIENT_IMAGE_DIGEST='sha256:<actual-64-lowercase-hex-digest>'
+export DASHBOARD_IMAGE_DIGEST='sha256:<actual-64-lowercase-hex-digest>'
+.venv/bin/python scripts/render_k8s.py > /secure/path/trustfl-rendered.yaml
 
-# Apply (dry-run first)
-kubectl kustomize deploy/k8s/overlays/production | kubectl apply --dry-run=server -f -
+# Create the TLS Secrets before Deployments reference them. Or use cert-manager.
+kubectl -n trustfl create secret tls trustfl-api-tls \
+  --cert=/secure/certs/api.crt --key=/secure/certs/api.key
+kubectl -n trustfl create secret tls trustfl-coordinator-tls \
+  --cert=/secure/certs/coordinator.crt --key=/secure/certs/coordinator.key
+kubectl -n trustfl create secret tls trustfl-dashboard-tls \
+  --cert=/secure/certs/dashboard.crt --key=/secure/certs/dashboard.key
 
-# Apply for real
-kubectl kustomize deploy/k8s/overlays/production | kubectl apply -f -
+# Review the rendered resources, then server-side dry run and apply.
+kubectl apply --dry-run=server -f /secure/path/trustfl-rendered.yaml
+kubectl apply -f /secure/path/trustfl-rendered.yaml
 ```
 
 ### Deploy with Helm
 
-Secrets must be pre-provisioned via External Secrets Operator or your cloud secret manager integration (`trustfl-api-keys`, `trustfl-coordinator-keys`, `trustfl-dashboard-keys`, `trustfl-db`, `trustfl-redis`). Never pass credentials via `--set` or plaintext values files.
+Secrets must be pre-provisioned via External Secrets Operator or your cloud
+secret manager integration (`trustfl-api-keys`, `trustfl-coordinator-keys`,
+`trustfl-dashboard-keys`, `trustfl-db`, `trustfl-redis`). Also provision the
+`trustfl-client-allowlist` ConfigMap, `trustfl-contracts` ConfigMap, and
+`trustfl-zkp-artifacts` PVC. Never pass credentials via `--set` or plaintext
+values files.
 
 ```bash
-# Production deployment requires an explicit immutable sha256 digest:
-export IMAGE_DIGEST="sha256:$(crane digest ghcr.io/fl-blockchain-project-major/trustfl/api:0.1.0)"
+# Each component must use its own immutable image digest.
+export API_DIGEST="$(crane digest ghcr.io/sayam-1705/trustfl/api:0.1.0)"
+export COORDINATOR_DIGEST="$(crane digest ghcr.io/sayam-1705/trustfl/coordinator:0.1.0)"
+export DASHBOARD_DIGEST="$(crane digest ghcr.io/sayam-1705/trustfl/dashboard:0.1.0)"
 
-# Install or upgrade with immutable digest and pre-provisioned Secret references:
-helm install trustfl deploy/helm/trustfl \
+# Install or upgrade with per-component digests and non-secret settings:
+helm upgrade --install trustfl deploy/helm/trustfl \
   --namespace trustfl --create-namespace \
-  --set global.imageDigest="${IMAGE_DIGEST}" \
-  --set config.blockchainRpcUrl="${BLOCKCHAIN_RPC_URL}" \
-  --set config.corsAllowedOrigins="${CORS_ALLOWED_ORIGINS}"
+  --set-string api.image.digest="${API_DIGEST}" \
+  --set-string coordinator.image.digest="${COORDINATOR_DIGEST}" \
+  --set-string dashboard.image.digest="${DASHBOARD_DIGEST}" \
+  --set-string config.blockchainRpcUrl="${BLOCKCHAIN_RPC_URL}" \
+  --set-string config.ipfsUrl="${IPFS_URL}" \
+  --set-string config.corsAllowedOrigins="${CORS_ALLOWED_ORIGINS}"
 ```
 
 ### Verify deployment health
@@ -200,7 +242,7 @@ coordinator or API version.
 ```bash
 # Run as a one-off Job in Kubernetes (recommended)
 kubectl run trustfl-migrate \
-  --image=ghcr.io/fl-blockchain-project-major/trustfl/api:${TRUSTFL_VERSION} \
+  --image=ghcr.io/sayam-1705/trustfl/api:${TRUSTFL_VERSION} \
   --restart=Never \
   --env="DATABASE_URL=${DATABASE_URL}" \
   --command -- alembic -c apps/api/alembic.ini upgrade head
@@ -216,7 +258,7 @@ kubectl delete pod/trustfl-migrate
 ```bash
 # Roll back one migration step
 kubectl run trustfl-migrate-down \
-  --image=ghcr.io/fl-blockchain-project-major/trustfl/api:${TRUSTFL_VERSION} \
+  --image=ghcr.io/sayam-1705/trustfl/api:${TRUSTFL_VERSION} \
   --restart=Never \
   --env="DATABASE_URL=${DATABASE_URL}" \
   --command -- alembic -c apps/api/alembic.ini downgrade -1
@@ -289,7 +331,7 @@ curl -H "Authorization: Bearer ${API_READ_KEY}" \
 
 ```bash
 # Update the image tag
-kubectl set image deployment/trustfl-api api=ghcr.io/fl-blockchain-project-major/trustfl/api:NEW_VERSION -n trustfl
+kubectl set image deployment/trustfl-api api=ghcr.io/sayam-1705/trustfl/api:NEW_VERSION -n trustfl
 
 # Monitor rollout (waits for readinessProbe)
 kubectl rollout status deployment/trustfl-api -n trustfl --timeout=5m
@@ -306,7 +348,7 @@ ensuring the DB fencing lease is released.
 ```bash
 # Upgrade coordinator (the Recreate strategy handles lease release)
 kubectl set image deployment/trustfl-coordinator coordinator=\
-ghcr.io/fl-blockchain-project-major/trustfl/coordinator:NEW_VERSION -n trustfl
+ghcr.io/sayam-1705/trustfl/coordinator:NEW_VERSION -n trustfl
 
 # Monitor (expect brief downtime while the old pod stops and new one starts)
 kubectl rollout status deployment/trustfl-coordinator -n trustfl --timeout=5m
@@ -330,17 +372,28 @@ kubectl rollout status deployment/trustfl-coordinator -n trustfl --timeout=5m
 ### Coordinator signing key rotation
 
 > [!CAUTION]
-> Rotating the coordinator signing key invalidates all in-flight round signatures.
-> Complete or abort the current round before rotating.
+> This is the EVM transaction-signing key, not the coordinator's client
+> enrollment allowlist. Rotating it can affect contract transactions; complete
+> or abort the current round first and follow the contract owner's key policy.
 
 1. Wait for the current round to reach `FINALIZED` or manually abort with `FAILED`.
-2. Generate a new Ed25519 key pair (do not use the same key material).
-3. Build the new `allowlist.json` mapping all enrolled client IDs to their existing public keys,
-   with the new coordinator public key registered separately.
-4. Update the `COORDINATOR_PRIVATE_KEY` secret.
-5. Update `COORDINATOR_ENROLLMENT_ALLOWLIST` to reference any client keys that must re-enroll.
-6. Restart the coordinator (Recreate strategy).
-7. Verify new coordinator successfully acquires the DB lease and starts a round.
+2. Generate and authorize the replacement EVM signer according to the deployed contracts.
+3. Update the `COORDINATOR_PRIVATE_KEY` secret.
+4. Restart the coordinator (Recreate strategy) and verify its contract permissions and
+   transaction path before resuming the federation.
+
+### Client key rotation and revocation boundary
+
+The API exposes administrative lifecycle and key-rotation endpoints, but its
+database state is not currently synchronized with the coordinator's in-memory
+request-key registry. Persisted coordinator keys are also restored after a
+restart. Therefore, changing a client's API lifecycle to `SUSPENDED` or
+`REVOKED`, changing the static allowlist, or restarting the coordinator is **not
+by itself a complete immediate revocation mechanism**. The key-rotation
+endpoint likewise does not complete end-to-end coordinator key replacement.
+Pause the federation and block the client's network access at the ingress or
+firewall while the operator resolves the authorization state; do not report
+the identity as revoked until coordinator enforcement is independently verified.
 
 ### Emergency credential replacement
 
@@ -377,7 +430,9 @@ The following limitations are documented and not yet resolved:
 |:-----------|:-------|:-----------|
 | **Coordinator is single-instance** | Coordinator downtime = FL pause | Recreate deployment keeps downtime minimal; DB lease prevents split-brain |
 | **ZKP verification is ~1.4s/call** | Limits client update throughput at high client counts | Acceptable for the current scale; batch verification or native implementation required for 100+ concurrent clients |
-| **IPFS is not production-pinned** | Local IPFS volume is not HA | Use Pinata or Web3.Storage for pinned, replicated artifact storage |
+| **IPFS replication is operator-managed** | An endpoint health check and `IPFS_MIN_REPLICAS` setting do not prove that every artifact is durably replicated | Verify pin/replication and retrieval behavior with the selected provider before production |
+| **Client lifecycle is not hot-synchronized** | API suspension/revocation/key rotation does not immediately update the coordinator's restored request-key registry | Pause federation and enforce network denial; treat lifecycle changes as incomplete until coordinator-side enforcement exists |
+| **ZKP files exceed ConfigMap limit** | The WASM artifact is over 1 MiB and cannot be mounted from a Kubernetes ConfigMap | Provision the read-only `trustfl-zkp-artifacts` PVC and populate it with the verified artifacts |
 | **No horizontal scalability demonstrated** | Cannot claim HA without evidence | Multi-instance API has been configured; coordinator cannot scale horizontally by design |
 | **Blockchain confirmation latency** | 15s–60s per round depending on network | Built-in retry/outbox pattern handles this; not suitable for sub-minute round cycles |
 | **Dashboard has no rate limiting** | DoS risk on the proxy endpoint | Add `nginx.ingress.kubernetes.io/limit-rps` annotation in production |

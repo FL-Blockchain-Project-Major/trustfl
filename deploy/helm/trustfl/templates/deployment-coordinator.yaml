@@ -27,28 +27,6 @@ spec:
         seccompProfile:
           type: RuntimeDefault
       terminationGracePeriodSeconds: 60
-      initContainers:
-        - name: wait-for-api
-          image: curlimages/curl:8.10.1
-          command:
-            - sh
-            - -c
-            - |
-              until curl -sf http://{{ include "trustfl.fullname" . }}-api:{{ .Values.api.service.port }}/health/ready; do
-                echo "Waiting for API readiness..."; sleep 3
-              done
-          resources:
-            requests:
-              cpu: "50m"
-              memory: "32Mi"
-            limits:
-              cpu: "100m"
-              memory: "64Mi"
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: ["ALL"]
       containers:
         - name: coordinator
           image: {{ include "trustfl.image" (dict "root" . "component" "coordinator" "componentValues" .Values.coordinator) }}
@@ -76,15 +54,10 @@ spec:
                 secretKeyRef:
                   name: {{ required "coordinator.existingSecret is required for signing keys" .Values.coordinator.existingSecret }}
                   key: private-key
-            - name: COORDINATOR_ENROLLMENT_TOKEN
-              valueFrom:
-                secretKeyRef:
-                  name: {{ required "coordinator.existingSecret is required for enrollment token" .Values.coordinator.existingSecret }}
-                  key: enrollment-token
             - name: COORDINATOR_ENROLLMENT_ALLOWLIST
               valueFrom:
-                secretKeyRef:
-                  name: {{ required "coordinator.existingSecret is required for client allowlist" .Values.coordinator.existingSecret }}
+                configMapKeyRef:
+                  name: {{ required "coordinator.allowlistConfigMap is required for public client allowlist" .Values.coordinator.allowlistConfigMap }}
                   key: allowlist-json
             - name: FL_FEDERATION_ID
               valueFrom:
@@ -165,8 +138,9 @@ spec:
               mountPath: /tmp
       volumes:
         - name: zkp-artifacts
-          configMap:
-            name: {{ include "trustfl.fullname" . }}-zkp-artifacts
+          persistentVolumeClaim:
+            claimName: {{ required "coordinator.zkpArtifactsClaim is required for ZKP artifacts" .Values.coordinator.zkpArtifactsClaim }}
+            readOnly: true
         - name: contracts
           configMap:
             name: {{ include "trustfl.fullname" . }}-contracts
