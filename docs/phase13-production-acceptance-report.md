@@ -24,6 +24,57 @@ Result: **13 passed in 242.16s**. These tests establish single-host process, TLS
 - The public release list is empty. No root `LICENSE`/`LICENCE` file is tracked in this checkout; licensing remains unresolved. GitHub branch-protection settings could not be verified because the local GitHub CLI is unauthenticated.
 - The supply-chain job passed, including repository/Helm Trivy scans and the Gitleaks history scan. The tracked ZKP `.wasm`/`.zkey` runtime artifacts are explicitly allowlisted in `.gitignore`; no model checkpoint files were found in the tracked-suffix check.
 
+## Phase 3B Portability Remediation — Current Worktree
+
+The current worktree adds provider-neutral Compose lifecycle and endpoint
+preflight commands in `scripts/deploy.py`, externalizes Compose host binds and
+dependency URLs, makes API readiness fail with HTTP 503 when required checks
+are unavailable, and installs the Node ZKP verification runtime in the API
+image. Readiness reports component states without printing dependency URLs or
+credentials. The deployment guide now distinguishes single-host, multi-process,
+and independently hosted acceptance.
+
+### Local verification
+
+- `.venv/bin/pytest tests/ -v --tb=short`: **326 passed, 1 skipped in 329.24s**.
+  The opt-in real VisDrone test was skipped because this run did not set
+  `TRUSTFL_RUN_REAL_VISDRONE=1` with `datasets/raw/visdrone` present. The
+  distributed Phase 13 process/TLS/ZKP acceptance tests were included and
+  passed in this run.
+- Targeted deployment/readiness tests passed:
+  `.venv/bin/pytest tests/api/test_published_compose.py tests/unit/test_deployment_automation.py -q`.
+- `.venv/bin/ruff check .`, `scripts/validate_deployment.py`, and
+  `scripts/validate_supply_chain.py` passed.
+- Both development and published Compose profiles passed
+  `scripts/deploy.py validate`; the published profile used disposable
+  CI-style placeholders and the resolved configuration was not printed.
+- API image build was attempted with
+  `docker build -t trustfl-api-phase3b -f apps/api/Dockerfile .`, but stopped
+  before completion. The host had **1.7 GB free disk** (reported as 100% used);
+  the build reached installation of the repository's existing CUDA-enabled
+  PyTorch requirements, including a 539.1 MB Torch wheel and 519.2 MB cuDNN
+  wheel. The API image and its invalid-proof container smoke test therefore
+  remain **unverified**. No shared Docker images, caches, or volumes were
+  pruned.
+- No GitHub Actions run was started for this worktree. Run `47833177658` is
+  evidence for its recorded commit, not for these Phase 3B changes. The
+  Compose end-to-end lifecycle was not rerun against the current worktree.
+
+### Phase 3B acceptance matrix
+
+| Deployment tier | Current evidence | Status |
+|---|---|---|
+| Compose configuration portability | Development and published profiles validated; regression tests cover endpoint/port overrides | **PASS — configuration only** |
+| Separate local processes | Distributed Phase 13 process/TLS/ZKP tests passed in the full Python suite | **PASS — single host** |
+| API container and Compose lifecycle | API image build did not finish under available disk capacity; Compose E2E not rerun for this worktree | **NOT VERIFIED** |
+| Independent-host WAN | No separately hosted machines or routed WAN acceptance run was available | **NOT EXECUTED** |
+
+**Phase 3B acceptance remains INCOMPLETE.** Local tests establish the process
+path and configuration checks, but they do not prove the current API container
+build, current Compose E2E lifecycle, or independent-host WAN operation. Do not
+advance to Phase 4 or report WAN acceptance as passed until those gates are
+executed on suitable infrastructure.
+
 ---
 
 ## 1. Deployment Topology Distinction

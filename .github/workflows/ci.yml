@@ -295,10 +295,22 @@ jobs:
           docker run --rm trustfl-api \
             python -c "import apps.api.api.services.proof_service; print('proof_service OK')"
 
+          docker run --rm \
+            -e ZKP_ARTIFACTS_DIR=/zkp-artifacts \
+            -v "$PWD/packages/zkp/artifacts:/zkp-artifacts:ro" \
+            trustfl-api \
+            sh -c '
+              test -r /zkp-artifacts/verification_key.json
+              out=$(printf "{\"proof\":{},\"publicSignals\":[]}\n" | node /app/packages/zkp/src/verify-cli.js)
+              echo "API ZKP verifier output: $out"
+              echo "$out" | grep -q "\"valid\":false"
+              echo "$out" | grep -q "\"reason\":\"invalid_proof\""
+            '
+
       - name: Validate Compose configuration
         run: |
           mkdir -p /tmp/trustfl-contracts /tmp/trustfl-dataset /tmp/trustfl-zkp-artifacts
-          docker compose config
+          python scripts/deploy.py validate --profile development
           TRUSTFL_VERSION=ci \
           POSTGRES_PASSWORD=ci-db-password \
           API_READ_KEY=ci-read \
@@ -313,7 +325,7 @@ jobs:
           ZKP_ARTIFACTS_DIR=/tmp/trustfl-zkp-artifacts \
           COORDINATOR_PRIVATE_KEY=0x1111111111111111111111111111111111111111111111111111111111111111 \
           FL_DATASET_DIR=/tmp/trustfl-dataset \
-          docker compose -f docker-compose.published.yml config
+          python scripts/deploy.py validate --profile published
 
   compose-e2e:
     needs: docker-build

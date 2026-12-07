@@ -10,7 +10,10 @@ COPY apps/coordinator/ ./apps/coordinator/
 RUN apt-get update && apt-get install -y --no-install-recommends \
         libgl1 \
         libglib2.0-0 \
-        libxcb1 && \
+        libxcb1 \
+        nodejs \
+        npm && \
+    cd packages/zkp && npm ci --omit=dev && \
     rm -rf /var/lib/apt/lists/*
 RUN pip install --no-cache-dir -r requirements.txt && \
     pip install --no-cache-dir --no-deps .

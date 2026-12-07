@@ -34,7 +34,7 @@ services:
     image: prom/prometheus:v3.5.0
     profiles: ["observability"]
     ports:
-      - "127.0.0.1:9090:9090"
+      - "${PROMETHEUS_BIND_ADDRESS:-127.0.0.1}:${PROMETHEUS_HOST_PORT:-9090}:9090"
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -53,7 +53,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
       POSTGRES_DB: ${POSTGRES_DB:-trustfl}
     ports:
-      - "127.0.0.1:5432:5432"
+      - "${DATABASE_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
@@ -74,7 +74,7 @@ services:
   ipfs:
     image: ipfs/kubo:v0.32.1
     ports:
-      - "127.0.0.1:8081:8080"
+      - "${IPFS_GATEWAY_BIND_ADDRESS:-127.0.0.1}:${IPFS_GATEWAY_HOST_PORT:-8081}:8080"
     volumes:
       - ipfs_data:/data/ipfs
     healthcheck:
@@ -106,18 +106,18 @@ services:
       - API_LEGACY_AUTH_COMPAT=false
       - CLIENT_ENROLLMENT_AUTO_APPROVE=false
       - CLIENT_KEY_STORE=${CLIENT_KEY_STORE:?CLIENT_KEY_STORE must be kms or secret_manager}
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-trustfl}
-      - IPFS_URL=http://ipfs:5001
+      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@${DATABASE_HOST:-db}:${DATABASE_PORT:-5432}/${POSTGRES_DB:-trustfl}}
+      - IPFS_URL=${IPFS_URL:-http://ipfs:5001}
       - WEB3_PROVIDER_URI=${BLOCKCHAIN_RPC_URL:?BLOCKCHAIN_RPC_URL must be set}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:?CORS_ALLOWED_ORIGINS must be set}
-      - REDIS_URL=redis://redis:6379/0
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
       - COORDINATOR_REQUIRE_ZKP=true
       - ZKP_VERIFY_COMMAND=node /app/packages/zkp/src/verify-cli.js
       - ZKP_ARTIFACTS_DIR=/zkp-artifacts
     volumes:
       - ${ZKP_ARTIFACTS_DIR:?ZKP_ARTIFACTS_DIR must contain the pinned ZKP artifacts}:/zkp-artifacts:ro
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -162,9 +162,9 @@ services:
       - FL_NUM_ROUNDS=${FL_NUM_ROUNDS:-3}
       - FL_MAX_UPDATE_NORM=${FL_MAX_UPDATE_NORM:-1.0}
       - COORDINATOR_PORT=8100
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@db:5432/${POSTGRES_DB:-trustfl}
-      - IPFS_URL=http://ipfs:5001
-      - IPFS_API_URL=http://ipfs:5001
+      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@${DATABASE_HOST:-db}:${DATABASE_PORT:-5432}/${POSTGRES_DB:-trustfl}}
+      - IPFS_URL=${IPFS_URL:-http://ipfs:5001}
+      - IPFS_API_URL=${IPFS_API_URL:-http://ipfs:5001}
       - STORAGE_BACKEND=ipfs
       - BLOCKCHAIN_ENABLED=true
       - BLOCKCHAIN_RPC_URL=${BLOCKCHAIN_RPC_URL:?BLOCKCHAIN_RPC_URL must be set}
@@ -175,7 +175,7 @@ services:
       - client_keys:/var/lib/trustfl/keys:ro
       - ${ZKP_ARTIFACTS_DIR:?ZKP_ARTIFACTS_DIR must contain the pinned ZKP artifacts}:/zkp-artifacts:ro
     ports:
-      - "127.0.0.1:${COORDINATOR_HOST_PORT:-8100}:8100"
+      - "${COORDINATOR_BIND_ADDRESS:-127.0.0.1}:${COORDINATOR_HOST_PORT:-8100}:8100"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/health', timeout=2)"]
       interval: 5s
@@ -208,7 +208,7 @@ services:
       - FL_NUM_CLIENTS=${FL_NUM_CLIENTS:-2}
       - FL_KEYS_DIR=/var/lib/trustfl/keys
       - FL_FEDERATION_ID=${FL_FEDERATION_ID:-fed-default}
-      - FL_COORDINATOR_URL=http://coordinator:8100
+      - FL_COORDINATOR_URL=${FL_COORDINATOR_URL:-http://coordinator:8100}
       - COORDINATOR_ENROLLMENT_TOKEN=${COORDINATOR_ENROLLMENT_TOKEN:?COORDINATOR_ENROLLMENT_TOKEN must be set}
       - FL_DATASET_DIR=/data/dataset
       - FL_LOCAL_EPOCHS=${FL_LOCAL_EPOCHS:-1}
@@ -229,11 +229,11 @@ services:
     image: ghcr.io/sayam-1705/trustfl/dashboard:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
     environment:
       - HOSTNAME=0.0.0.0
-      - INTERNAL_API_URL=http://api:8000
+      - INTERNAL_API_URL=${INTERNAL_API_URL:-http://api:8000}
       - API_READ_KEY=${API_READ_KEY:?API_READ_KEY must be set}
       - DASHBOARD_ACCESS_KEY=${DASHBOARD_ACCESS_KEY:?DASHBOARD_ACCESS_KEY must be set}
     ports:
-      - "127.0.0.1:3000:3000"
+      - "${DASHBOARD_BIND_ADDRESS:-127.0.0.1}:${DASHBOARD_HOST_PORT:-3000}:3000"
     depends_on:
       api:
         condition: service_healthy

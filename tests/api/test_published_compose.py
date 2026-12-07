@@ -55,11 +55,31 @@ def test_published_compose_provisions_zkp_artifacts_for_api_and_coordinator():
     assert "/health/ready" in " ".join(api_svc["healthcheck"]["test"])
 
 
+def test_compose_service_urls_and_host_ports_are_overridable():
+    development = (PUBLISHED_COMPOSE.parent / "docker-compose.yml").read_text()
+    published = PUBLISHED_COMPOSE.read_text()
+
+    for compose in (development, published):
+        assert "${DATABASE_URL:-" in compose
+        assert "${IPFS_URL:-" in compose
+        assert "${IPFS_API_URL:-" in compose
+        assert "${REDIS_URL:-" in compose
+        assert "${FL_COORDINATOR_URL:-http://coordinator:8100}" in compose
+        assert "${INTERNAL_API_URL:-http://api:8000}" in compose
+        assert "${API_BIND_ADDRESS:-127.0.0.1}" in compose
+        assert "${COORDINATOR_BIND_ADDRESS:-127.0.0.1}" in compose
+        assert "${DASHBOARD_BIND_ADDRESS:-127.0.0.1}" in compose
+        assert "${PROMETHEUS_BIND_ADDRESS:-127.0.0.1}" in compose
+
+
 def test_api_zkp_readiness_fails_closed_when_artifacts_missing(monkeypatch, tmp_path):
+    import json
+    import sys
+
     from apps.api.api.routers import health
 
     monkeypatch.setenv("ENVIRONMENT", "production")
-    monkeypatch.setenv("ZKP_VERIFY_COMMAND", "node /app/packages/zkp/src/verify-cli.js")
+    monkeypatch.setenv("ZKP_VERIFY_COMMAND", f"{sys.executable} {tmp_path / 'verify.py'}")
     monkeypatch.delenv("ZKP_ARTIFACTS_DIR", raising=False)
     assert health._zkp_ready() is False
 
@@ -70,10 +90,78 @@ def test_api_zkp_readiness_fails_closed_when_artifacts_missing(monkeypatch, tmp_
     assert health._zkp_ready() is False
 
     # Missing ZKP_VERIFY_COMMAND must fail closed even when key exists
-    (empty_dir / "verification_key.json").write_text("{}")
+    (empty_dir / "verification_key.json").write_text(
+        json.dumps({"protocol": "groth16", "curve": "bn128", "nPublic": 5}),
+        encoding="utf-8",
+    )
     monkeypatch.delenv("ZKP_VERIFY_COMMAND", raising=False)
     assert health._zkp_ready() is False
 
-    # Both present -> ready
-    monkeypatch.setenv("ZKP_VERIFY_COMMAND", "node /app/packages/zkp/src/verify-cli.js")
+    # The verifier executable, entry point and key schema must all be present.
+    verifier = tmp_path / "verify.py"
+    verifier.write_text("pass\n", encoding="utf-8")
+    monkeypatch.setenv("ZKP_VERIFY_COMMAND", f"{sys.executable} {verifier}")
     assert health._zkp_ready() is True
+    (empty_dir / "verification_key.json").write_text("{}", encoding="utf-8")
+    assert health._zkp_ready() is False
+
+
+def test_ipfs_storage_readiness_checks_the_ipfs_api_response(monkeypatch):
+    import json
+
+    from apps.api.api.routers import health
+
+    class Response:
+        def __init__(self, body: dict[str, str]):
+            self.body = json.dumps(body).encode()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def read(self):
+            return self.body
+
+    monkeypatch.setenv("STORAGE_BACKEND", "ipfs")
+    monkeypatch.setenv("IPFS_API_URL", "http://ipfs:5001/")
+    requests = []
+
+    def fake_urlopen(request, timeout):
+        requests.append((request, timeout))
+        return Response({"ID": "local-node"})
+
+    monkeypatch.setattr(health.urllib.request, "urlopen", fake_urlopen)
+    assert health._storage_ready() is True
+    assert requests[0][0].full_url == "http://ipfs:5001/api/v0/id"
+    assert requests[0][0].method == "POST"
+    assert requests[0][1] == 3
+
+    monkeypatch.setattr(health.urllib.request, "urlopen", lambda *_args, **_kwargs: Response({}))
+    assert health._storage_ready() is False
+
+
+def test_readiness_returns_service_unavailable_and_safe_check_states(monkeypatch):
+    from fastapi.testclient import TestClient
+
+    from apps.api.api.routers import health
+    from apps.api.main import app
+
+    monkeypatch.setattr(health, "_database_ready", lambda: False)
+    monkeypatch.setattr(health, "_redis_ready", lambda: True)
+    monkeypatch.setattr(health, "_zkp_ready", lambda: True)
+    monkeypatch.setattr(health, "_storage_ready", lambda: False)
+
+    response = TestClient(app).get("/health/ready")
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "status": "degraded",
+        "checks": {
+            "database": "unavailable",
+            "redis": "ready",
+            "zkp": "ready",
+            "storage": "unavailable",
+        },
+    }

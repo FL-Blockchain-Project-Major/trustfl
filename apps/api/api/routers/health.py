@@ -1,12 +1,19 @@
+import json
+import logging
 import os
+import shlex
+import shutil
 import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Response
 from trustfl_observability import metrics
 
 from apps.api.api.db.session import engine
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/health", tags=["Health"])
 
 
@@ -21,7 +28,7 @@ def liveness():
 
 
 @router.get("/ready")
-def readiness():
+def readiness(response: Response):
     checks = {
         "database": _database_ready(),
         "redis": _redis_ready(),
@@ -31,7 +38,14 @@ def readiness():
     ready = all(checks.values())
     metrics.set("trustfl_readiness", 1 if ready else 0)
     _record_operational_gauges()
-    return {"status": "ready" if ready else "degraded"}
+    response.status_code = 200 if ready else 503
+    return {
+        "status": "ready" if ready else "degraded",
+        "checks": {
+            name: "ready" if check_ready else "unavailable"
+            for name, check_ready in checks.items()
+        },
+    }
 
 
 def _record_operational_gauges() -> None:
@@ -68,7 +82,8 @@ def _database_ready() -> bool:
         with engine.connect() as connection:
             connection.exec_driver_sql("SELECT 1")
         return True
-    except Exception:
+    except Exception as exc:
+        logger.warning("Readiness check failed dependency=database error_type=%s", type(exc).__name__)
         return False
 
 
@@ -79,8 +94,15 @@ def _redis_ready() -> bool:
     try:
         import redis
 
-        return bool(redis.Redis.from_url(url).ping())
-    except Exception:
+        return bool(
+            redis.Redis.from_url(
+                url,
+                socket_connect_timeout=2,
+                socket_timeout=2,
+            ).ping()
+        )
+    except Exception as exc:
+        logger.warning("Readiness check failed dependency=redis error_type=%s", type(exc).__name__)
         return False
 
 
@@ -91,12 +113,46 @@ def _zkp_ready() -> bool:
     verify_cmd = os.getenv("ZKP_VERIFY_COMMAND", "").strip()
     if not artifacts_dir or not verify_cmd:
         return False
-    artifacts = Path(artifacts_dir)
-    return (artifacts / "verification_key.json").is_file()
+    try:
+        artifacts = Path(artifacts_dir)
+        key = json.loads((artifacts / "verification_key.json").read_text(encoding="utf-8"))
+        command = shlex.split(verify_cmd)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError):
+        return False
+    if not isinstance(key, dict) or key.get("protocol") != "groth16" or key.get("curve") != "bn128":
+        return False
+    try:
+        if key.get("nPublic") is not None and int(key["nPublic"]) != 5:
+            return False
+    except (TypeError, ValueError):
+        return False
+    if not command or shutil.which(command[0]) is None:
+        return False
+    if len(command) > 1 and ("/" in command[1] or command[1].endswith((".js", ".mjs", ".cjs"))):
+        return Path(command[1]).is_file()
+    return True
 
 
 def _storage_ready() -> bool:
     if os.getenv("STORAGE_BACKEND", "local").lower() == "ipfs":
-        return bool(os.getenv("IPFS_API_URL") or os.getenv("IPFS_URL"))
+        api_url = (os.getenv("IPFS_API_URL") or os.getenv("IPFS_URL") or "").rstrip("/")
+        if not api_url:
+            return False
+        try:
+            request = urllib.request.Request(f"{api_url}/api/v0/id", data=b"", method="POST")
+            with urllib.request.urlopen(request, timeout=3) as response:
+                body = json.loads(response.read())
+            return isinstance(body, dict) and bool(body.get("ID"))
+        except (
+            urllib.error.URLError,
+            TimeoutError,
+            OSError,
+            ValueError,
+            UnicodeDecodeError,
+            json.JSONDecodeError,
+        ) as exc:
+            logger.warning("Readiness check failed dependency=ipfs error_type=%s", type(exc).__name__)
+            return False
     path = Path(os.getenv("STORAGE_LOCAL_DIR", "/tmp/trustfl-artifacts"))
-    return path.exists() or path.parent.exists()
+    target = path if path.exists() else path.parent
+    return target.is_dir() and os.access(target, os.W_OK)

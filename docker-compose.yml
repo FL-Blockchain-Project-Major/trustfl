@@ -13,14 +13,14 @@
 #
 # Single-host notice: all clients on this host read the SAME dataset.
 # This is a protocol demonstration, not evidence of data privacy or
-# independent data ownership.  See DEPLOYMENT.md for details.
+# independent data ownership. See docs/DEPLOYMENT_SCENARIOS.md.
 
 services:
   prometheus:
     image: prom/prometheus:v3.5.0
     profiles: ["observability"]
     ports:
-      - "127.0.0.1:9090:9090"
+      - "${PROMETHEUS_BIND_ADDRESS:-127.0.0.1}:${PROMETHEUS_HOST_PORT:-9090}:9090"
     volumes:
       - ./observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
       - ./observability/alerts.yml:/etc/prometheus/alerts.yml:ro
@@ -39,7 +39,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-trustfl}
       POSTGRES_DB: ${POSTGRES_DB:-trustfl}
     ports:
-      - "127.0.0.1:${POSTGRES_HOST_PORT:-5432}:5432"
+      - "${DATABASE_BIND_ADDRESS:-127.0.0.1}:${POSTGRES_HOST_PORT:-5432}:5432"
     volumes:
       - db_data:/var/lib/postgresql/data
     healthcheck:
@@ -51,7 +51,7 @@ services:
   ipfs:
     image: ipfs/kubo:v0.32.1
     ports:
-      - "127.0.0.1:8081:8080"
+      - "${IPFS_GATEWAY_BIND_ADDRESS:-127.0.0.1}:${IPFS_GATEWAY_HOST_PORT:-8081}:8080"
     volumes:
       - ipfs_data:/data/ipfs
     healthcheck:
@@ -79,7 +79,7 @@ services:
     command: >
       sh -c "npm ci && npx hardhat node --hostname 0.0.0.0"
     ports:
-      - "127.0.0.1:8545:8545"
+      - "${HARDHAT_BIND_ADDRESS:-127.0.0.1}:${HARDHAT_HOST_PORT:-8545}:8545"
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:8545', {method:'POST', headers:{'content-type':'application/json'}, body:JSON.stringify({jsonrpc:'2.0',id:1,method:'net_version',params:[]})}).then(r=>{if(!r.ok) process.exit(1)}).catch(()=>process.exit(1))"]
       interval: 10s
@@ -114,13 +114,13 @@ services:
       - API_READ_KEY=${API_READ_KEY:-trustfl-read-dev}
       - API_WRITE_KEY=${API_WRITE_KEY:-trustfl-write-dev}
       - API_ADMIN_KEY=${API_ADMIN_KEY:-trustfl-admin-dev}
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:-trustfl}@db:5432/${POSTGRES_DB:-trustfl}
-      - IPFS_URL=http://ipfs:5001
-      - WEB3_PROVIDER_URI=http://hardhat:8545
-      - CORS_ALLOWED_ORIGINS=http://localhost:3000
-      - REDIS_URL=redis://redis:6379/0
+      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:-trustfl}@${DATABASE_HOST:-db}:${DATABASE_PORT:-5432}/${POSTGRES_DB:-trustfl}}
+      - IPFS_URL=${IPFS_URL:-http://ipfs:5001}
+      - WEB3_PROVIDER_URI=${WEB3_PROVIDER_URI:-http://hardhat:8545}
+      - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
+      - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
     ports:
-      - "127.0.0.1:8000:8000"
+      - "${API_BIND_ADDRESS:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
     depends_on:
       db:
         condition: service_healthy
@@ -183,12 +183,12 @@ services:
       - FL_ROUND_TIMEOUT_SECONDS=${FL_ROUND_TIMEOUT_SECONDS:-60}
       - FL_HEARTBEAT_TIMEOUT_SECONDS=${FL_HEARTBEAT_TIMEOUT_SECONDS:-30}
       - COORDINATOR_PORT=8100
-      - DATABASE_URL=postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:-trustfl}@db:5432/${POSTGRES_DB:-trustfl}
-      - IPFS_URL=http://ipfs:5001
-      - IPFS_API_URL=http://ipfs:5001
+      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:-trustfl}@${DATABASE_HOST:-db}:${DATABASE_PORT:-5432}/${POSTGRES_DB:-trustfl}}
+      - IPFS_URL=${IPFS_URL:-http://ipfs:5001}
+      - IPFS_API_URL=${IPFS_API_URL:-http://ipfs:5001}
       - STORAGE_BACKEND=ipfs
       - BLOCKCHAIN_ENABLED=true
-      - BLOCKCHAIN_RPC_URL=http://hardhat:8545
+      - BLOCKCHAIN_RPC_URL=${BLOCKCHAIN_RPC_URL:-http://hardhat:8545}
       - BLOCKCHAIN_CONTRACTS_JSON=/contracts-deployments/localhost/contracts.json
       - COORDINATOR_PRIVATE_KEY=${COORDINATOR_PRIVATE_KEY:-0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}
       - MALLOC_ARENA_MAX=${MALLOC_ARENA_MAX:-2}
@@ -198,7 +198,7 @@ services:
       - client_keys:/var/lib/trustfl/keys:ro
       - ./packages/zkp/artifacts:/zkp-artifacts:ro
     ports:
-      - "127.0.0.1:${COORDINATOR_HOST_PORT:-8100}:8100"
+      - "${COORDINATOR_BIND_ADDRESS:-127.0.0.1}:${COORDINATOR_HOST_PORT:-8100}:8100"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/health', timeout=2)"]
       interval: 5s
@@ -231,7 +231,7 @@ services:
       - FL_KEYS_DIR=/var/lib/trustfl/keys
       - FL_FEDERATION_ID=${FL_FEDERATION_ID:-fed-default}
       - ZKP_ARTIFACTS_DIR=/zkp-artifacts
-      - FL_COORDINATOR_URL=http://coordinator:8100
+      - FL_COORDINATOR_URL=${FL_COORDINATOR_URL:-http://coordinator:8100}
       - COORDINATOR_ENROLLMENT_TOKEN=${COORDINATOR_ENROLLMENT_TOKEN:-trustfl-coordinator-dev}
       - FL_DATASET_DIR=/data/dataset
       - FL_LOCAL_EPOCHS=${FL_LOCAL_EPOCHS:-1}
@@ -265,13 +265,13 @@ services:
       dockerfile: Dockerfile
     environment:
       - HOSTNAME=0.0.0.0
-      - INTERNAL_API_URL=http://api:8000
+      - INTERNAL_API_URL=${INTERNAL_API_URL:-http://api:8000}
       - API_SECRET_KEY=${API_SECRET_KEY:-}
       - API_READ_KEY=${API_READ_KEY:-trustfl-read-dev}
       - API_ADMIN_KEY=${API_ADMIN_KEY:-trustfl-admin-dev}
       - DASHBOARD_ACCESS_KEY=${DASHBOARD_ACCESS_KEY-}
     ports:
-      - "127.0.0.1:3000:3000"
+      - "${DASHBOARD_BIND_ADDRESS:-127.0.0.1}:${DASHBOARD_HOST_PORT:-3000}:3000"
     depends_on:
       api:
         condition: service_healthy

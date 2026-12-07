@@ -41,6 +41,84 @@ Before configuring hosts, understand TrustFL's communication model:
 2. **Production TLS Enforcement**: When `ENVIRONMENT=production`, the client agent **strictly refuses** plain `http://` coordinator URLs unless targeting a loopback address (`127.0.0.1`, `localhost`, `::1`). Non-loopback network calls require `https://`.
 3. **Replay & Timing Protection**: Requests are signed using the client's Ed25519 private key and stamped with UNIX timestamps (`X-TrustFL-Timestamp`). System clocks across coordinator and client hosts must be synchronized (NTP) within **60 seconds**, or requests are rejected with `TIMESTAMP_DRIFT`.
 
+## Portable Deployment and Acceptance Boundaries
+
+The same API, coordinator, and client implementations are used for local Compose,
+multi-process, container, and independently hosted deployments. The repository
+does not require a cloud-provider-specific control plane. Compose is an
+automation option, not a requirement for remote clients or externally managed
+dependencies.
+
+### Compose lifecycle
+
+Validate configuration before starting services. Choose a unique project name
+if other TrustFL stacks or persistent volumes may already exist on the host;
+`down` preserves named volumes unless an operator explicitly removes them.
+
+```bash
+cp .env.example .env
+# Edit .env and provide the dataset, secrets, and service endpoints.
+.venv/bin/python scripts/deploy.py validate --profile development
+.venv/bin/python scripts/deploy.py up --profile development --project-name trustfl-local
+.venv/bin/python scripts/deploy.py health --profile development --project-name trustfl-local
+.venv/bin/python scripts/deploy.py down --profile development --project-name trustfl-local
+```
+
+For production, pin `TRUSTFL_VERSION`, supply secrets through the deployment
+environment or secret manager, and validate the published profile without
+printing the resolved configuration:
+
+```bash
+.venv/bin/python scripts/deploy.py validate --profile published
+.venv/bin/python scripts/deploy.py up --profile published --project-name trustfl-prod
+```
+
+Host bind addresses default to `127.0.0.1`. The `*_BIND_ADDRESS` variables
+include API, coordinator, dashboard, database, IPFS gateway, Hardhat, and
+Prometheus. Change them only when the host firewall and, for public HTTP
+services, a TLS reverse proxy are configured intentionally. Host ports can be
+changed independently with `API_HOST_PORT`, `COORDINATOR_HOST_PORT`,
+`DASHBOARD_HOST_PORT`, `POSTGRES_HOST_PORT`, `IPFS_GATEWAY_HOST_PORT`,
+`HARDHAT_HOST_PORT`, and `PROMETHEUS_HOST_PORT`. Internal service ports remain
+fixed; use endpoint variables rather than changing container ports.
+
+`DATABASE_URL`, `REDIS_URL`, `IPFS_URL`/`IPFS_API_URL`, and
+`BLOCKCHAIN_RPC_URL` can point at separately operated services. Keep database,
+Redis, and IPFS API endpoints private, and use authenticated TLS where supported.
+Set `FL_COORDINATOR_URL` to the coordinator's public HTTPS URL for clients not
+attached to the Compose network, and `INTERNAL_API_URL` to the API URL reachable
+from the dashboard. For a private certificate authority, install its CA in the
+relevant client/container trust store.
+
+Run endpoint checks from the network where the client or operator will run:
+
+```bash
+.venv/bin/python scripts/deploy.py preflight \
+  --api-url https://trustfl.example.org \
+  --coordinator-url https://coordinator.example.org \
+  --ipfs-api-url https://ipfs-api.example.org \
+  --blockchain-rpc-url https://rpc.example.org \
+  --ca-bundle /path/to/organization-ca.pem
+```
+
+The preflight checks API readiness, coordinator health, IPFS identity, and EVM
+JSON-RPC when those optional service URLs are supplied. It requires HTTPS for
+non-loopback endpoints and does not print endpoint URLs. The
+`--allow-http-loopback` option is only for local development and does not relax
+the production client TLS policy.
+
+### What deployment acceptance means
+
+| Topology | Evidence | Acceptance boundary |
+|---|---|---|
+| Single-host Compose | Compose configuration validation and Compose E2E lifecycle | Confirms containers can communicate on one host. Replicas mounting the same dataset are not independent data owners and do not demonstrate data privacy. |
+| Separate local processes | Distributed production acceptance tests | Confirms process isolation, TLS/ZKP enforcement, and federated lifecycle on one host. |
+| LAN or real WAN | Independent machines reached over routed networks | Must be run on the target network. Local loopback, Compose, or network simulations are not proof of WAN operation. |
+
+Record a topology as accepted only when its corresponding test ran against that
+topology. In particular, keep independent-host WAN acceptance **NOT EXECUTED**
+unless it has actually been exercised on separately hosted machines.
+
 ---
 
 ## Scenario A: Same Device Under Same Network
@@ -66,14 +144,17 @@ STORAGE_BACKEND=ipfs
 BLOCKCHAIN_ENABLED=true
 ```
 
-#### Step 2: Build and Launch Stack
+#### Step 2: Validate, Build, and Launch Stack
+
 ```bash
-docker compose up --build -d
+.venv/bin/python scripts/deploy.py validate --profile development
+.venv/bin/python scripts/deploy.py up --profile development --project-name trustfl-local
 ```
 
 #### Step 3: Verify Container Health
+
 ```bash
-docker compose ps
+.venv/bin/python scripts/deploy.py health --profile development --project-name trustfl-local
 ```
 All services (`db`, `ipfs`, `hardhat`, `contract-deployer`, `api`, `coordinator`, `client-1`, `client-2`, `dashboard`) should show `healthy` or `exited (0)` for the contract deployer.
 
