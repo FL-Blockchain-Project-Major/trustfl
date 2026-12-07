@@ -69,6 +69,33 @@ def _dirichlet_counts(
     return counts
 
 
+def _copy_pairs(
+    images: list[Path],
+    ann_dir: Path,
+    dest_img_dir: Path,
+    dest_ann_dir: Path,
+) -> int:
+    """Copy or hard-link verified image/annotation pairs into destination directories."""
+    dest_img_dir.mkdir(parents=True, exist_ok=True)
+    dest_ann_dir.mkdir(parents=True, exist_ok=True)
+    copied = 0
+    for img in images:
+        ann = ann_dir / f"{img.stem}.txt"
+        if not ann.is_file():
+            continue
+        dest_img = dest_img_dir / img.name
+        dest_ann = dest_ann_dir / ann.name
+        if not dest_img.exists():
+            try:
+                os.link(str(img), str(dest_img))
+            except OSError:
+                shutil.copy2(str(img), str(dest_img))
+        if not dest_ann.exists():
+            shutil.copy2(str(ann), str(dest_ann))
+        copied += 1
+    return copied
+
+
 def partition_dataset(
     images_dir: Path | str,
     annotations_dir: Path | str,
@@ -78,14 +105,16 @@ def partition_dataset(
     seed: int = 42,
     dirichlet: bool = False,
     alpha: float = 0.5,
+    held_out_val_samples: int = 0,
 ) -> dict[str, Any]:
     """
     Creates client partitions from source VisDrone dataset.
     Generates:
-      output_dir/client_{i}/train/images
-      output_dir/client_{i}/train/annotations
-      output_dir/client_{i}/val/images
-      output_dir/client_{i}/val/annotations
+      output_dir/client_{i}/train/{images,annotations}
+      output_dir/client_{i}/val/{images,annotations}
+    When `held_out_val_samples > 0`, reserves a strictly disjoint held-out validation
+    set at `output_dir/global_val/{images,annotations}` and a union training set at
+    `output_dir/centralized_train/{images,annotations}`.
     """
     img_dir = Path(images_dir)
     ann_dir = Path(annotations_dir)
@@ -95,6 +124,10 @@ def partition_dataset(
         raise ValueError(f"num_clients must be at least 1, got {num_clients}")
     if samples_per_client < 1:
         raise ValueError(f"samples_per_client must be at least 1, got {samples_per_client}")
+    if held_out_val_samples < 0:
+        raise ValueError(
+            f"held_out_val_samples must be non-negative, got {held_out_val_samples}"
+        )
     if dirichlet and alpha <= 0:
         raise ValueError(f"alpha must be greater than 0 for Dirichlet partitioning, got {alpha}")
 
@@ -107,45 +140,78 @@ def partition_dataset(
     # Shuffle with seed instead of sequential slices for realistic data partitioning
     rng = random.Random(seed)
     valid_images = _usable_images(img_dir, ann_dir)
-    if len(valid_images) < num_clients:
+    min_needed = num_clients + held_out_val_samples
+    if len(valid_images) < min_needed:
         raise ValueError(
             "Cannot create non-empty isolated client partitions: "
-            f"{len(valid_images)} usable samples for {num_clients} clients."
+            f"{len(valid_images)} usable samples for {num_clients} clients "
+            f"with {held_out_val_samples} held-out val samples."
         )
     rng.shuffle(valid_images)
 
+    held_out_val_imgs: list[Path] = []
+    train_pool = valid_images
+    if held_out_val_samples > 0:
+        held_out_val_imgs = valid_images[:held_out_val_samples]
+        train_pool = valid_images[held_out_val_samples:]
+
     if dirichlet:
         # Realistic non-IID split: proportions drawn from Dirichlet distribution
-        total_target_samples = min(len(valid_images), num_clients * samples_per_client)
+        total_target_samples = min(len(train_pool), num_clients * samples_per_client)
         client_counts = _dirichlet_counts(rng, total_target_samples, num_clients, alpha)
 
         offset = 0
         client_images_map: dict[int, list[Path]] = {}
         for i, count in enumerate(client_counts):
-            client_images_map[i] = valid_images[offset : offset + count]
+            client_images_map[i] = train_pool[offset : offset + count]
             offset += count
     else:
         client_images_map = {}
         for i in range(num_clients):
             start_idx = i * samples_per_client
-            end_idx = min(start_idx + samples_per_client, len(valid_images))
-            client_images_map[i] = valid_images[start_idx:end_idx]
+            end_idx = min(start_idx + samples_per_client, len(train_pool))
+            client_images_map[i] = train_pool[start_idx:end_idx]
 
-    manifest: dict[str, Any] = {"clients": {}}
+    manifest: dict[str, Any] = {
+        "seed": seed,
+        "num_clients": num_clients,
+        "held_out_val_samples": len(held_out_val_imgs),
+        "clients": {},
+    }
+
+    if held_out_val_imgs:
+        gval_img_dir = out_dir / "global_val" / "images"
+        gval_ann_dir = out_dir / "global_val" / "annotations"
+        _copy_pairs(held_out_val_imgs, ann_dir, gval_img_dir, gval_ann_dir)
+        manifest["global_val"] = {
+            "samples": len(held_out_val_imgs),
+            "images_dir": str(gval_img_dir),
+            "annotations_dir": str(gval_ann_dir),
+        }
+
+        all_client_train: list[Path] = []
+        for i in range(num_clients):
+            all_client_train.extend(client_images_map.get(i, []))
+        ctrain_img_dir = out_dir / "centralized_train" / "images"
+        ctrain_ann_dir = out_dir / "centralized_train" / "annotations"
+        _copy_pairs(all_client_train, ann_dir, ctrain_img_dir, ctrain_ann_dir)
+        manifest["centralized_train"] = {
+            "samples": len(all_client_train),
+            "images_dir": str(ctrain_img_dir),
+            "annotations_dir": str(ctrain_ann_dir),
+        }
 
     for i in range(num_clients):
         cid = f"client_{i}"
         client_train_dir = out_dir / cid / "train"
         client_val_dir = out_dir / cid / "val"
 
-        (client_train_dir / "images").mkdir(parents=True, exist_ok=True)
-        (client_train_dir / "annotations").mkdir(parents=True, exist_ok=True)
-        (client_val_dir / "images").mkdir(parents=True, exist_ok=True)
-        (client_val_dir / "annotations").mkdir(parents=True, exist_ok=True)
-
         client_images = client_images_map.get(i, [])
 
-        if len(client_images) > 1:
+        if held_out_val_imgs:
+            train_imgs = client_images
+            val_imgs = held_out_val_imgs
+        elif len(client_images) > 1:
             train_cutoff = max(1, int(len(client_images) * 0.8))
             train_imgs = client_images[:train_cutoff]
             val_imgs = client_images[train_cutoff:]
@@ -153,33 +219,18 @@ def partition_dataset(
             train_imgs = client_images
             val_imgs = client_images
 
-        # Populate train
-        for img in train_imgs:
-            ann = ann_dir / f"{img.stem}.txt"
-            if ann.is_file():
-                dest_img = client_train_dir / "images" / img.name
-                dest_ann = client_train_dir / "annotations" / ann.name
-                if not dest_img.exists():
-                    try:
-                        os.link(str(img), str(dest_img))
-                    except OSError:
-                        shutil.copy2(str(img), str(dest_img))
-                if not dest_ann.exists():
-                    shutil.copy2(str(ann), str(dest_ann))
-
-        # Populate val
-        for img in val_imgs:
-            ann = ann_dir / f"{img.stem}.txt"
-            if ann.is_file():
-                dest_img = client_val_dir / "images" / img.name
-                dest_ann = client_val_dir / "annotations" / ann.name
-                if not dest_img.exists():
-                    try:
-                        os.link(str(img), str(dest_img))
-                    except OSError:
-                        shutil.copy2(str(img), str(dest_img))
-                if not dest_ann.exists():
-                    shutil.copy2(str(ann), str(dest_ann))
+        _copy_pairs(
+            train_imgs,
+            ann_dir,
+            client_train_dir / "images",
+            client_train_dir / "annotations",
+        )
+        _copy_pairs(
+            val_imgs,
+            ann_dir,
+            client_val_dir / "images",
+            client_val_dir / "annotations",
+        )
 
         manifest["clients"][cid] = {
             "train_samples": len(train_imgs),
@@ -218,6 +269,12 @@ if __name__ == "__main__":
     parser.add_argument(
         "--alpha", type=float, default=0.5, help="Dirichlet concentration parameter alpha"
     )
+    parser.add_argument(
+        "--held-out-val",
+        type=int,
+        default=0,
+        help="Optional number of disjoint held-out validation samples to reserve",
+    )
     args = parser.parse_args()
 
     partition_dataset(
@@ -229,4 +286,5 @@ if __name__ == "__main__":
         seed=args.seed,
         dirichlet=args.dirichlet,
         alpha=args.alpha,
+        held_out_val_samples=args.held_out_val,
     )

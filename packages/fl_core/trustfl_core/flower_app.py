@@ -105,6 +105,27 @@ class Strategy:
         raise NotImplementedError
 
 
+def _weighted_metric(
+    results: list[tuple[str, Any]],
+    key: str,
+) -> float | None:
+    """Compute weighted average of a finite scalar metric across client responses."""
+    pairs = [
+        (res.metrics[key], res.num_examples)
+        for _, res in results
+        if key in res.metrics
+        and res.metrics[key] is not None
+        and isinstance(res.metrics[key], (int, float))
+        and not isinstance(res.metrics[key], bool)
+        and math.isfinite(res.metrics[key])
+        and res.num_examples > 0
+    ]
+    if not pairs:
+        return None
+    denom = sum(n for _, n in pairs)
+    return sum(v * n for v, n in pairs) / denom if denom > 0 else None
+
+
 class FedAvg(Strategy):
     """
     Iterative Federated Averaging (FedAvg) Strategy.
@@ -224,11 +245,15 @@ class FedAvg(Strategy):
                         acc[i] += weight * client_layer[i]
                 aggregated.append(acc)
 
-        metrics = {
+        metrics: dict[str, Any] = {
             "num_successful_clients": len(results),
             "num_failed_clients": len(failures),
             "total_examples": total_examples,
         }
+        for key in ("train_loss", "box_loss", "cls_loss", "dfl_loss"):
+            val = _weighted_metric(results, key)
+            if val is not None:
+                metrics[key] = round(val, 6)
         return aggregated, metrics
 
     def configure_evaluate(
@@ -276,27 +301,12 @@ class FedAvg(Strategy):
         else:
             weighted_loss = None
 
-        def _weighted_metric(key: str) -> float | None:
-            pairs = [
-                (res.metrics[key], res.num_examples)
-                for _, res in results
-                if key in res.metrics
-                and res.metrics[key] is not None
-                and isinstance(res.metrics[key], (int, float))
-                and not isinstance(res.metrics[key], bool)
-                and math.isfinite(res.metrics[key])
-            ]
-            if not pairs:
-                return None
-            denom = sum(n for _, n in pairs)
-            return sum(v * n for v, n in pairs) / denom if denom > 0 else None
-
         metrics: dict[str, Any] = {
             "num_eval_clients": len(results),
             "num_eval_failures": len(failures),
         }
         for key in ("accuracy", "map50", "map50_95", "precision", "recall"):
-            val = _weighted_metric(key)
+            val = _weighted_metric(results, key)
             if val is not None:
                 metrics[key] = val
 

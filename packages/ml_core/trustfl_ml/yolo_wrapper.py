@@ -32,10 +32,12 @@ from trustfl_ml.dataset import VISDRONE_CLASSES, VisDroneParser
 
 logger = logging.getLogger(__name__)
 
-# Optional registry of known-good SHA-256 digests for provisioned weight files.
+# Registry of known-good SHA-256 digests for provisioned weight files.
 # Operators can also supply an explicit expected digest via TrainingConfig.weights_sha256
 # or FL_YOLO_WEIGHTS_SHA256.
-KNOWN_WEIGHT_SHA256: dict[str, str] = {}
+KNOWN_WEIGHT_SHA256: dict[str, str] = {
+    "yolov8n.pt": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
+}
 
 # Process-local cache of base Ultralytics model YAML dicts to avoid
 # constructing a throwaway DetectionModel on every YOLODetector init.
@@ -142,31 +144,17 @@ class YOLODetector:
         self.model = self._load_yolo_model()
         self._init_param_spec()
 
-    def _load_yolo_model(self) -> YOLO:
-        """Load Ultralytics YOLO from verified weights or architecture YAML with exact num_classes."""
-        if self.weights_path:
-            wpath = Path(self.weights_path)
-            verify_weights_checksum(wpath, self.weights_sha256)
-            yolo = YOLO(str(wpath))
-            return yolo
-
-        if self.pretrained:
-            pt_name = (
-                self.model_name if self.model_name.endswith(".pt") else f"{self.model_name}.pt"
-            )
-            yolo = YOLO(pt_name)
-            if self.weights_sha256 and getattr(yolo, "ckpt_path", None):
-                verify_weights_checksum(yolo.ckpt_path, self.weights_sha256)
-            return yolo
-
-        # Initialize from bundled Ultralytics architecture YAML with exact nc=self.num_classes
-        # so the Detect head matches the target dataset from round 0 (no network download).
+    def _build_custom_yaml_yolo(self) -> YOLO:
+        """Build an Ultralytics YOLO model configured for `self.num_classes`."""
         base_yaml = (
             self.model_name if self.model_name.endswith(".yaml") else f"{self.model_name}.yaml"
         )
         if base_yaml not in _BASE_YAML_CACHE:
             probe = YOLO(base_yaml)
             _BASE_YAML_CACHE[base_yaml] = dict(probe.model.yaml)
+            # Reset RNG state after one-time probe construction so first and subsequent
+            # YOLODetector initializations with the same seed are identical.
+            _seed_everything(self.seed)
         cfg_dict = dict(_BASE_YAML_CACHE[base_yaml])
         cfg_dict["nc"] = self.num_classes
 
@@ -175,10 +163,61 @@ class YOLODetector:
             Path(self._temp_cfg_dir.name) / f"{Path(base_yaml).stem}_nc{self.num_classes}.yaml"
         )
         custom_yaml.write_text(yaml.safe_dump(cfg_dict, sort_keys=False), encoding="utf-8")
-        return YOLO(str(custom_yaml))
+        yolo = YOLO(str(custom_yaml))
+        yolo.model.names = dict(enumerate(self.class_names))
+        return yolo
+
+    def _adapt_loaded_weights(self, loaded_yolo: YOLO, source: Path | str) -> YOLO:
+        """
+        Keep exact-class checkpoints intact and transfer compatible backbone/neck
+        weights when loading a checkpoint trained with a different class count (e.g. COCO nc=80).
+        """
+        model_yaml = getattr(loaded_yolo.model, "yaml", None) or {}
+        names = getattr(loaded_yolo.model, "names", None) or {}
+        loaded_nc = model_yaml.get("nc") if isinstance(model_yaml, dict) else None
+        if loaded_nc is None and names:
+            loaded_nc = len(names)
+
+        if loaded_nc == self.num_classes:
+            loaded_yolo.model.names = dict(enumerate(self.class_names))
+            return loaded_yolo
+
+        adapted = self._build_custom_yaml_yolo()
+        adapted.load(str(source))
+        adapted.model.names = dict(enumerate(self.class_names))
+        return adapted
+
+    def _load_yolo_model(self) -> YOLO:
+        """Load Ultralytics YOLO from verified weights or architecture YAML with exact num_classes."""
+        if self.weights_path:
+            wpath = Path(self.weights_path)
+            verify_weights_checksum(wpath, self.weights_sha256)
+            try:
+                yolo = YOLO(str(wpath))
+            except (TypeError, ValueError, RuntimeError, EOFError, OSError) as exc:
+                raise ValueError(f"Invalid or corrupted YOLO weights '{wpath}': {exc}") from exc
+            return self._adapt_loaded_weights(yolo, wpath)
+
+        if self.pretrained:
+            pt_name = (
+                self.model_name if self.model_name.endswith(".pt") else f"{self.model_name}.pt"
+            )
+            yolo = YOLO(pt_name)
+            ckpt_path = getattr(yolo, "ckpt_path", None)
+            if self.weights_sha256 or (ckpt_path and Path(ckpt_path).name in KNOWN_WEIGHT_SHA256):
+                if ckpt_path:
+                    verify_weights_checksum(ckpt_path, self.weights_sha256)
+            return self._adapt_loaded_weights(yolo, ckpt_path or pt_name)
+
+        return self._build_custom_yaml_yolo()
 
     def _init_param_spec(self) -> None:
-        """Record ordered floating-point state_dict keys, shapes, and dtypes."""
+        """
+        Record ordered floating-point state_dict keys, shapes, and dtypes.
+        Includes trainable weights/biases as well as BatchNorm running_mean/running_var
+        buffers so FedAvg keeps normalization statistics aligned with averaged weights;
+        integer buffers such as num_batches_tracked remain local and intact.
+        """
         sd = self.model.model.state_dict()
         self._param_keys: list[str] = []
         self._param_shapes: list[tuple[int, ...]] = []
@@ -194,6 +233,16 @@ class YOLODetector:
     def parameter_count(self) -> int:
         """Total number of scalar floating-point parameters."""
         return sum(math.prod(shape) for shape in self._param_shapes)
+
+    def parameter_hash(self) -> str:
+        """Compute deterministic SHA-256 hash over ordered float32 parameter tensors."""
+        sd = self.model.model.state_dict()
+        digest = hashlib.sha256()
+        for k in self._param_keys:
+            tensor = sd[k].detach().cpu().to(torch.float32).contiguous()
+            digest.update(k.encode("utf-8"))
+            digest.update(tensor.numpy().tobytes())
+        return digest.hexdigest()
 
     def get_parameters(self) -> list[list[float]]:
         """Extract all floating-point state_dict tensors as flat lists of finite floats."""
@@ -244,6 +293,8 @@ class YOLODetector:
         client_index: int,
         num_clients: int,
     ) -> list[Path]:
+        if not images_dir.is_dir():
+            raise ValueError(f"Images directory not found: {images_dir}")
         all_images = sorted(
             f for f in images_dir.iterdir() if f.suffix.lower() in {".jpg", ".jpeg", ".png"}
         )
@@ -340,7 +391,7 @@ class YOLODetector:
         images_dir: Path | str,
         annotations_dir: Path | str,
         config: TrainingConfig,
-        max_samples: int = 20,
+        max_samples: int | None = 20,
         client_index: int = 0,
         num_clients: int = 1,
         val_images_dir: Path | str | None = None,
@@ -352,6 +403,8 @@ class YOLODetector:
         """
         img_dir = Path(images_dir)
         ann_dir = Path(annotations_dir)
+        if not ann_dir.is_dir():
+            raise ValueError(f"Annotations directory not found: {annotations_dir}")
         selected_train = self._select_partition_images(
             img_dir, max_samples, client_index, num_clients
         )
@@ -397,12 +450,20 @@ class YOLODetector:
             self.model.save(str(init_ckpt))
             round_yolo = YOLO(str(init_ckpt))
 
+            warmup_bias_lr = (
+                config.warmup_bias_lr
+                if config.warmup_bias_lr is not None
+                else config.learning_rate
+            )
             results = round_yolo.train(
                 data=str(data_yaml),
                 epochs=config.epochs,
                 imgsz=config.image_size,
                 batch=min(config.batch_size, samples_count),
                 lr0=config.learning_rate,
+                lrf=config.lrf,
+                warmup_epochs=config.warmup_epochs,
+                warmup_bias_lr=warmup_bias_lr,
                 device=device,
                 seed=config.seed,
                 workers=config.workers,
@@ -489,13 +550,13 @@ class YOLODetector:
         self,
         images_dir: Path | str,
         annotations_dir: Path | str,
-        max_samples: int = 15,
+        max_samples: int | None = 15,
         client_index: int = 0,
         num_clients: int = 1,
         image_size: int = 320,
         batch_size: int = 4,
         conf_threshold: float = 0.001,
-        iou_threshold: float = 0.5,
+        iou_threshold: float = 0.6,
     ) -> dict[str, Any]:
         """
         Evaluates current YOLO parameters on the validation partition using Ultralytics validator.
@@ -503,6 +564,8 @@ class YOLODetector:
         """
         img_dir = Path(images_dir)
         ann_dir = Path(annotations_dir)
+        if not ann_dir.is_dir():
+            raise ValueError(f"Annotations directory not found: {annotations_dir}")
         selected_val = self._select_partition_images(
             img_dir, max_samples, client_index, num_clients
         )
@@ -573,6 +636,22 @@ class YOLODetector:
             val_loss_parts = [x for x in (vb, vc, vd) if x is not None]
             val_loss = round(sum(val_loss_parts), 6) if val_loss_parts else None
 
+            per_class_map50: dict[str, float] = {}
+            if box_metrics is not None:
+                ap50_arr = getattr(box_metrics, "ap50", None)
+                ap_cls_idx = getattr(box_metrics, "ap_class_index", None)
+                if ap50_arr is not None and ap_cls_idx is not None:
+                    for cls_idx_raw, ap50_raw in zip(ap_cls_idx, ap50_arr, strict=False):
+                        cls_idx = int(cls_idx_raw)
+                        ap50_val = _finite_float_or_none(ap50_raw)
+                        if ap50_val is not None:
+                            cls_name = (
+                                self.class_names[cls_idx]
+                                if 0 <= cls_idx < len(self.class_names)
+                                else f"class_{cls_idx}"
+                            )
+                            per_class_map50[cls_name] = round(ap50_val, 6)
+
             return {
                 "loss": val_loss,
                 "val_loss": val_loss,
@@ -580,8 +659,10 @@ class YOLODetector:
                 "map50_95": map50_95,
                 "precision": precision,
                 "recall": recall,
+                "per_class_map50": per_class_map50,
                 "boxes_evaluated": total_boxes,
                 "images_evaluated": val_count,
+                "model_sha256": self.parameter_hash(),
                 "is_simulated": False,
             }
 

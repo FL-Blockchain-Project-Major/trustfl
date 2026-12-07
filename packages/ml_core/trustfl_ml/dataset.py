@@ -84,17 +84,22 @@ class VisDroneParser:
         # Map category (1-10) to 0-indexed YOLO class (0-9)
         class_id = category - 1
 
-        # Compute normalized YOLO coordinates [0, 1]
-        x_center = (bbox_left + bbox_width / 2.0) / img_width
-        y_center = (bbox_top + bbox_height / 2.0) / img_height
-        w_norm = bbox_width / img_width
-        h_norm = bbox_height / img_height
+        # Clamp box corners to image bounds before converting to center-size format
+        # so out-of-frame boxes keep exact intersection geometry inside [0, 1].
+        x1 = max(0.0, min(float(img_width), float(bbox_left)))
+        y1 = max(0.0, min(float(img_height), float(bbox_top)))
+        x2 = max(0.0, min(float(img_width), float(bbox_left + bbox_width)))
+        y2 = max(0.0, min(float(img_height), float(bbox_top + bbox_height)))
 
-        # Clamp bounding box boundaries within [0, 1]
-        x_center = max(0.0, min(1.0, x_center))
-        y_center = max(0.0, min(1.0, y_center))
-        w_norm = max(0.0, min(1.0, w_norm))
-        h_norm = max(0.0, min(1.0, h_norm))
+        clipped_w = x2 - x1
+        clipped_h = y2 - y1
+        if clipped_w <= 0.0 or clipped_h <= 0.0:
+            return None
+
+        x_center = ((x1 + x2) / 2.0) / img_width
+        y_center = ((y1 + y2) / 2.0) / img_height
+        w_norm = clipped_w / img_width
+        h_norm = clipped_h / img_height
 
         return class_id, x_center, y_center, w_norm, h_norm
 

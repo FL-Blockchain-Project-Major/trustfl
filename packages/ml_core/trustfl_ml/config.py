@@ -17,6 +17,8 @@ class DatasetConfig:
     annotations_dir: str
     val_images_dir: str | None = None
     val_annotations_dir: str | None = None
+    max_samples: int | None = None
+    val_max_samples: int | None = None
     dataset_name: str = "VisDrone"
     num_classes: int = 10
     classes: list[str] = field(
@@ -63,18 +65,21 @@ class TrainingConfig:
     pretrained: bool = False
     epochs: int = 1
     batch_size: int = 4
-    learning_rate: float = 0.01
+    learning_rate: float = 0.005
+    lrf: float = 1.0
+    warmup_epochs: float = 0.0
+    warmup_bias_lr: float | None = None
     image_size: int = 320
     device: str = "cpu"
     seed: int = 42
     patience: int = 5
-    optimizer: str = "AdamW"
+    optimizer: str = "SGD"
     weight_decay: float = 0.0005
     workers: int = 0
     amp: bool = False
     cache: bool = False
-    conf_threshold: float = 0.25
-    iou_threshold: float = 0.5
+    conf_threshold: float = 0.001
+    iou_threshold: float = 0.6
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)

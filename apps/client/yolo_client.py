@@ -71,6 +71,11 @@ class TrustFLYOLOClient(FlowerClient):
             learning_rate=float(
                 ins.config.get("learning_rate", self.config.training_config.learning_rate)
             ),
+            lrf=float(ins.config.get("lrf", self.config.training_config.lrf)),
+            warmup_epochs=float(
+                ins.config.get("warmup_epochs", self.config.training_config.warmup_epochs)
+            ),
+            warmup_bias_lr=self.config.training_config.warmup_bias_lr,
             image_size=int(ins.config.get("image_size", self.config.training_config.image_size)),
             device=str(ins.config.get("device", self.config.training_config.device)),
             seed=self.config.training_config.seed,
@@ -89,6 +94,7 @@ class TrustFLYOLOClient(FlowerClient):
             images_dir=self.config.dataset_config.images_dir,
             annotations_dir=self.config.dataset_config.annotations_dir,
             config=train_cfg,
+            max_samples=self.config.dataset_config.max_samples,
             val_images_dir=val_img_dir,
             val_annotations_dir=val_ann_dir,
         )
@@ -96,8 +102,11 @@ class TrustFLYOLOClient(FlowerClient):
         val_metrics = self.model.evaluate_on_dataset(
             images_dir=val_img_dir,
             annotations_dir=val_ann_dir,
+            max_samples=self.config.dataset_config.val_max_samples,
             image_size=train_cfg.image_size,
             batch_size=train_cfg.batch_size,
+            conf_threshold=train_cfg.conf_threshold,
+            iou_threshold=train_cfg.iou_threshold,
         )
 
         num_examples = train_metrics["samples_trained"]
