@@ -220,10 +220,10 @@ Available images:
 
 | Image | GHCR path |
 |-------|-----------|
-| API | `ghcr.io/sayam-1705/trustfl/api:<version>` |
-| Coordinator | `ghcr.io/sayam-1705/trustfl/coordinator:<version>` |
-| Client | `ghcr.io/sayam-1705/trustfl/client:<version>` |
-| Dashboard | `ghcr.io/sayam-1705/trustfl/dashboard:<version>` |
+| API | `ghcr.io/fl-blockchain-project-major/trustfl/api:<version>` |
+| Coordinator | `ghcr.io/fl-blockchain-project-major/trustfl/coordinator:<version>` |
+| Client | `ghcr.io/fl-blockchain-project-major/trustfl/client:<version>` |
+| Dashboard | `ghcr.io/fl-blockchain-project-major/trustfl/dashboard:<version>` |
 
 ---
 

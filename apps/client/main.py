@@ -47,7 +47,7 @@ from trustfl_crypto.keys import (  # noqa: E402
     EnvironmentIdentityKeyStore,
     FileIdentityKeyStore,
 )
-from trustfl_crypto.provision import claim_client_identity  # noqa: E402
+from trustfl_crypto.provision import MAX_PROVISIONED_CLIENTS, claim_client_identity  # noqa: E402
 from trustfl_ml.dataset import (  # noqa: E402
     DatasetValidationError,
     VisDroneParser,
@@ -67,6 +67,18 @@ def _int_env(name: str, default: int) -> int:
 
 def _float_env(name: str, default: float) -> float:
     return float(os.environ.get(name, default))
+
+
+def _validate_compose_client_slot(client_id: str, num_clients: int) -> None:
+    match = re.fullmatch(r"client_(\d{3})", client_id)
+    if not match:
+        raise ValueError("Compose client profiles require client_001 through client_004 IDs")
+    if not 1 <= num_clients <= MAX_PROVISIONED_CLIENTS:
+        raise ValueError(f"Compose client count must be between 1 and {MAX_PROVISIONED_CLIENTS}")
+    if int(match.group(1)) > num_clients:
+        raise ValueError(
+            f"{client_id} is not provisioned for configured FL_NUM_CLIENTS={num_clients}"
+        )
 
 
 def _validate_production_client_configuration(
@@ -342,6 +354,13 @@ def main() -> None:
     args = parser.parse_args()
 
     environment = _env("ENVIRONMENT", "development").strip().lower()
+    if _env("FL_COMPOSE_CLIENT_PROFILE", "false").lower() == "true":
+        try:
+            _validate_compose_client_slot(args.client_id, args.num_clients)
+        except ValueError as exc:
+            logger.error("Compose client profile configuration is invalid: %s", exc)
+            sys.exit(1)
+
     if args.allow_synthetic and environment == "production":
         logger.error("FL_ALLOW_SYNTHETIC_TRAINING / --allow-synthetic is forbidden in production.")
         sys.exit(1)

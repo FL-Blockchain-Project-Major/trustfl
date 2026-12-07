@@ -226,6 +226,11 @@ class PublicKeyRegistry:
         with self._lock:
             return client_id in self._store
 
+    def unregister(self, client_id: str) -> None:
+        """Remove a client's cached public key after lifecycle deactivation."""
+        with self._lock:
+            self._store.pop(client_id, None)
+
     def verify(self, client_id: str, message: bytes, signature: bytes) -> bool:
         """
         Verify that message was signed by client_id's registered key.

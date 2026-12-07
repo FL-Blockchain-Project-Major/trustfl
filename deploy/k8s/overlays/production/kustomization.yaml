@@ -54,13 +54,13 @@ patches:
 
 # Pin images to immutable sha256 digests for production.
 # Mutable tags like 'latest' or bare branch names are strictly rejected.
-# Example: ghcr.io/sayam-1705/trustfl/api@sha256:<digest>
+# Example: ghcr.io/fl-blockchain-project-major/trustfl/api@sha256:<digest>
 images:
-  - name: ghcr.io/sayam-1705/trustfl/api
+  - name: ghcr.io/fl-blockchain-project-major/trustfl/api
     digest: "${API_IMAGE_DIGEST}"
-  - name: ghcr.io/sayam-1705/trustfl/coordinator
+  - name: ghcr.io/fl-blockchain-project-major/trustfl/coordinator
     digest: "${COORDINATOR_IMAGE_DIGEST}"
-  - name: ghcr.io/sayam-1705/trustfl/client
+  - name: ghcr.io/fl-blockchain-project-major/trustfl/client
     digest: "${CLIENT_IMAGE_DIGEST}"
-  - name: ghcr.io/sayam-1705/trustfl/dashboard
+  - name: ghcr.io/fl-blockchain-project-major/trustfl/dashboard
     digest: "${DASHBOARD_IMAGE_DIGEST}"

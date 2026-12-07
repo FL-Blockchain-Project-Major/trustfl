@@ -8,7 +8,7 @@
 
 # -- Global image settings
 global:
-  imageRegistry: "ghcr.io/sayam-1705/trustfl"
+  imageRegistry: "ghcr.io/fl-blockchain-project-major/trustfl"
   # Production REQUIRES an immutable sha256 digest (e.g. sha256:1234567890abcdef...).
   # Mutable tags like 'latest' are strictly rejected by templates and validation gates.
   imageDigest: ""

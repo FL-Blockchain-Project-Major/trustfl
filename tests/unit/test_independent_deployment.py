@@ -11,15 +11,17 @@ from apps.client.main import (
 )
 from apps.client.network.agent import validate_coordinator_endpoint
 from packages.crypto.trustfl_crypto.keys import ClientIdentity
-from packages.crypto.trustfl_crypto.provision import provision_client_identities
+from packages.crypto.trustfl_crypto.provision import (
+    MAX_PROVISIONED_CLIENTS,
+    provision_client_identities,
+)
 from scripts.render_k8s import REQUIRED_VALUES, _render_overlay, validate_values
 
 
 def test_provisioning_keeps_private_keys_out_of_public_allowlist_directory(tmp_path):
     public_dir = tmp_path / "public"
     private_dirs = {
-        f"client_{index:03d}": tmp_path / f"private-{index:03d}"
-        for index in range(1, 4)
+        f"client_{index:03d}": tmp_path / f"private-{index:03d}" for index in range(1, 4)
     }
 
     allowlist = provision_client_identities(
@@ -83,9 +85,7 @@ def test_provisioning_requires_isolated_directory_for_every_client(tmp_path):
         )
 
 
-def test_provision_cli_expands_private_root_for_configured_client_count(
-    tmp_path, monkeypatch
-):
+def test_provision_cli_expands_private_root_for_configured_client_count(tmp_path, monkeypatch):
     import sys
 
     from packages.crypto.trustfl_crypto import provision
@@ -114,6 +114,45 @@ def test_provision_cli_expands_private_root_for_configured_client_count(
         "client_002",
         "client_003",
     }
+
+
+@pytest.mark.parametrize("num_clients", [1, MAX_PROVISIONED_CLIENTS])
+def test_local_provisioning_persists_exactly_configured_client_identities(tmp_path, num_clients):
+    public_dir = tmp_path / "public"
+    private_root = tmp_path / "private"
+    key_dirs = {
+        f"client_{index:03d}": private_root / f"client_{index:03d}"
+        for index in range(1, num_clients + 1)
+    }
+
+    allowlist = provision_client_identities(
+        public_dir,
+        num_clients=num_clients,
+        client_key_dirs=key_dirs,
+    )
+
+    assert set(allowlist) == set(key_dirs)
+    assert len(allowlist) == num_clients
+    for key_dir in key_dirs.values():
+        key_path = key_dir / "private.pem"
+        assert key_path.is_file()
+        assert key_path.stat().st_mode & 0o077 == 0
+
+
+def test_local_provisioning_fails_closed_above_four_clients(tmp_path):
+    with pytest.raises(ValueError, match="at most 4 clients"):
+        provision_client_identities(tmp_path / "public", num_clients=5)
+
+
+def test_compose_client_profiles_reject_unprovisioned_slots():
+    from apps.client.main import _validate_compose_client_slot
+
+    _validate_compose_client_slot("client_001", 1)
+    _validate_compose_client_slot("client_004", MAX_PROVISIONED_CLIENTS)
+    with pytest.raises(ValueError, match="not provisioned"):
+        _validate_compose_client_slot("client_004", 3)
+    with pytest.raises(ValueError, match="between 1 and 4"):
+        _validate_compose_client_slot("client_001", 5)
 
 
 def test_production_client_identity_loading_never_generates_a_key(tmp_path, monkeypatch):
@@ -223,9 +262,9 @@ def test_kustomize_renderer_requires_immutable_digests_and_substitutes_in_temp_c
     assert "${" not in rendered_source
     assert "coordinator.example.test" in rendered_source
     assert values["API_IMAGE_DIGEST"] in rendered_source
-    assert (Path(__file__).parents[2] / "deploy/k8s/overlays/production/kustomization.yaml").read_text(
-        encoding="utf-8"
-    ).find("${API_HOST}") >= 0
+    assert (
+        Path(__file__).parents[2] / "deploy/k8s/overlays/production/kustomization.yaml"
+    ).read_text(encoding="utf-8").find("${API_HOST}") >= 0
 
     values["API_IMAGE_DIGEST"] = "latest"
     with pytest.raises(ValueError, match="API_IMAGE_DIGEST"):
@@ -257,13 +296,11 @@ def test_environment_identity_keystore_accepts_b64_secret(monkeypatch):
 
 def test_kubernetes_coordinator_mounts_large_zkp_artifacts_from_read_only_pvc():
     root = Path(__file__).parents[2]
-    deployment = (root / "deploy/k8s/base/coordinator-deployment.yaml").read_text(
+    deployment = (root / "deploy/k8s/base/coordinator-deployment.yaml").read_text(encoding="utf-8")
+    helm_values = (root / "deploy/helm/trustfl/values.yaml").read_text(encoding="utf-8")
+    helm_template = (root / "deploy/helm/trustfl/templates/deployment-coordinator.yaml").read_text(
         encoding="utf-8"
     )
-    helm_values = (root / "deploy/helm/trustfl/values.yaml").read_text(encoding="utf-8")
-    helm_template = (
-        root / "deploy/helm/trustfl/templates/deployment-coordinator.yaml"
-    ).read_text(encoding="utf-8")
 
     assert "claimName: trustfl-zkp-artifacts" in deployment
     assert "name: zkp-artifacts\n          configMap:" not in deployment
@@ -281,8 +318,38 @@ def test_kubernetes_images_use_the_release_registry_namespace():
     )
     for path in manifest_paths:
         content = path.read_text(encoding="utf-8")
-        assert "ghcr.io/sayam-1705/trustfl/" in content
-        assert "ghcr.io/fl-blockchain-project-major/trustfl/" not in content
+        assert "ghcr.io/fl-blockchain-project-major/trustfl/" in content
+        assert "ghcr.io/sayam-1705/trustfl/" not in content
 
     chart_values = (root / "deploy/helm/trustfl/values.yaml").read_text(encoding="utf-8")
-    assert 'imageRegistry: "ghcr.io/sayam-1705/trustfl"' in chart_values
+    assert 'imageRegistry: "ghcr.io/fl-blockchain-project-major/trustfl"' in chart_values
+
+
+def test_published_workflow_and_deployment_references_share_canonical_ghcr_namespace():
+    root = Path(__file__).parents[2]
+    canonical = "ghcr.io/fl-blockchain-project-major/trustfl"
+    workflow = (root / ".github/workflows/publish.yml").read_text(encoding="utf-8")
+    assert f"images: {canonical}/" in workflow
+    assert f"subject-name: {canonical}/" in workflow
+    assert f"IMAGE: {canonical}/" in workflow
+
+    deployment_files = (
+        ".github/workflows/ci.yml",
+        "docker-compose.published.yml",
+        "deploy/k8s/base/api-deployment.yaml",
+        "deploy/k8s/base/coordinator-deployment.yaml",
+        "deploy/k8s/base/dashboard-deployment.yaml",
+        "deploy/k8s/overlays/production/kustomization.yaml",
+        "deploy/helm/trustfl/values.yaml",
+        "scripts/validate_deployment.py",
+        "scripts/verify_release.sh",
+        "DEPLOYMENT.md",
+        "docs/MANUAL_DEPLOYMENT_SETUP.md",
+        "docs/production/production-deployment.md",
+        "docs/production/release-integrity.md",
+    )
+    for relative_path in deployment_files:
+        content = (root / relative_path).read_text(encoding="utf-8")
+        assert canonical in content, relative_path
+        if relative_path != "scripts/validate_deployment.py":
+            assert "ghcr.io/sayam-1705/trustfl" not in content, relative_path

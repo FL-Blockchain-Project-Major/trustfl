@@ -32,7 +32,7 @@ spec:
       terminationGracePeriodSeconds: 60
       containers:
         - name: coordinator
-          image: ghcr.io/sayam-1705/trustfl/coordinator  # production overlay pins by immutable sha256 digest
+          image: ghcr.io/fl-blockchain-project-major/trustfl/coordinator  # production overlay pins by immutable sha256 digest
           imagePullPolicy: Always
           ports:
             - name: http

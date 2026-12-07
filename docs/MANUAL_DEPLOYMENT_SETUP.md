@@ -190,7 +190,7 @@ docker run --rm \
   --mount "type=bind,src=$HOME/.local/share/trustfl/keys/client_001/private.pem,dst=/run/trustfl/private.pem,readonly" \
   --mount type=bind,src=/srv/datasets/client_001,dst=/data/visdrone,readonly \
   --mount type=bind,src=/srv/trustfl/zkp-artifacts,dst=/zkp-artifacts,readonly \
-  'ghcr.io/sayam-1705/trustfl/client@sha256:<verified-client-image-digest>'
+  'ghcr.io/fl-blockchain-project-major/trustfl/client@sha256:<verified-client-image-digest>'
 ```
 
 If a private CA signed the coordinator certificate, mount its CA bundle and set
@@ -343,8 +343,8 @@ digest for every image.
 - Check `/health/ready` on the API, `/health` on the coordinator, and the
   container/pod health state from the same network that clients use.
 - Register each client and confirm it is active in the API before expecting
-  rounds to start. Confirm the public key in the coordinator allowlist matches
-  the private key kept by that edge host.
+  rounds to start. The coordinator allowlist approves client IDs; the shared
+  PostgreSQL client record is authoritative for the active public key.
 - For independent WAN acceptance, test from genuinely separate networks and
   hosts. Record TLS chain validation, DNS, external dependency access, client
   training, coordinator aggregation, and restart/recovery evidence. Compose
@@ -354,14 +354,19 @@ digest for every image.
   experiments. Do not publish private datasets, private keys, or proving
   artifacts.
 
-**Lifecycle limitation:** API suspension/revocation and key-rotation records
-are not currently hot-synchronized to the coordinator's in-memory request-key
-registry. The coordinator also restores persisted public keys after restart.
-Therefore an API lifecycle update, allowlist edit, or coordinator restart alone
-must not be treated as immediate client revocation or end-to-end key rotation.
-Pause training and enforce network denial at the ingress/firewall while
-authorization state is investigated; verify coordinator-side rejection before
-declaring the identity revoked. See the [production deployment limitations](production/production-deployment.md#client-key-rotation-and-revocation-boundary).
+**Lifecycle synchronization:** Each production coordinator registration and
+signed request checks the current API client record in the shared PostgreSQL
+database under a row-level shared lock. Suspension, revocation, key expiry,
+and key replacement deny the old key on the next authorization check; database
+errors fail closed. For rotation, the API moves the replacement key to
+`PENDING`; after administrative activation, replace the client-side key and
+re-register. The coordinator installs that new key only after its signed
+registration proof matches the active database record. A restart restores
+current database state; it does not reactivate an obsolete key. The
+coordinator allowlist remains an operator-managed client-ID gate. The
+blockchain registry retains its original registration record and is not the
+live source for key-version authorization. See the
+[production lifecycle boundary](production/production-deployment.md#client-key-rotation-and-revocation-boundary).
 
 ### Official service references
 

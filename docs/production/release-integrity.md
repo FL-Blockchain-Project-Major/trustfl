@@ -24,12 +24,12 @@ workflow.
 Verify a released image (replace the digest with the release digest):
 
 ```sh
-cosign verify ghcr.io/FL-Blockchain-Project-Major/trustfl/api@sha256:<digest> \
+cosign verify ghcr.io/fl-blockchain-project-major/trustfl/api@sha256:<digest> \
   --certificate-identity-regexp \
   'https://github.com/FL-Blockchain-Project-Major/trustfl/.github/workflows/.*' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 docker buildx imagetools inspect \
-  ghcr.io/FL-Blockchain-Project-Major/trustfl/api@sha256:<digest>
+  ghcr.io/fl-blockchain-project-major/trustfl/api@sha256:<digest>
 ```
 
 Verification must happen before deployment. Deployments should reference image

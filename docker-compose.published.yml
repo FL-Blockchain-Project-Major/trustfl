@@ -24,7 +24,7 @@
 # .github/workflows/publish.yml.
 #
 # ── Image namespace ───────────────────────────────────────────────────────────
-#   ghcr.io/sayam-1705/trustfl/{api,coordinator,dashboard}:<version>
+#   ghcr.io/fl-blockchain-project-major/trustfl/{api,coordinator,dashboard}:<version>
 #   Use TRUSTFL_VERSION=latest only for development; pin a semver tag in
 #   production so deployments are reproducible.
 
@@ -43,7 +43,7 @@ services:
       - "--storage.tsdb.path=/prometheus"
 
   api:
-    image: ghcr.io/sayam-1705/trustfl/api:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
+    image: ghcr.io/fl-blockchain-project-major/trustfl/api:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
     environment:
       - ENVIRONMENT=production
       - API_PORT=${API_PORT:-8000}
@@ -76,7 +76,7 @@ services:
       retries: 5
 
   coordinator:
-    image: ghcr.io/sayam-1705/trustfl/coordinator:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
+    image: ghcr.io/fl-blockchain-project-major/trustfl/coordinator:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
     environment:
       - ENVIRONMENT=production
       - FL_FEDERATION_ID=${FL_FEDERATION_ID:-fed-default}
@@ -122,7 +122,7 @@ services:
           memory: 512M
 
   dashboard:
-    image: ghcr.io/sayam-1705/trustfl/dashboard:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
+    image: ghcr.io/fl-blockchain-project-major/trustfl/dashboard:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
     environment:
       - HOSTNAME=0.0.0.0
       - INTERNAL_API_URL=${INTERNAL_API_URL:-http://api:8000}

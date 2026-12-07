@@ -148,11 +148,11 @@ services:
       python -m trustfl_crypto.provision
         --keys-dir /var/lib/trustfl/public
         --num-clients ${FL_NUM_CLIENTS:-3}
-        --min-clients ${FL_MIN_CLIENTS:-3}
+        --min-clients ${FL_MIN_CLIENTS:-${FL_NUM_CLIENTS:-3}}
         --client-key-root /var/lib/trustfl/private
     environment:
       - FL_NUM_CLIENTS=${FL_NUM_CLIENTS:-3}
-      - FL_MIN_CLIENTS=${FL_MIN_CLIENTS:-3}
+      - FL_MIN_CLIENTS=${FL_MIN_CLIENTS:-${FL_NUM_CLIENTS:-3}}
       - FL_KEYS_DIR=/var/lib/trustfl/keys
     volumes:
       - client_001_keys:/var/lib/trustfl/private/client_001
@@ -176,7 +176,7 @@ services:
       # Only the public allowlist is shared with the coordinator.
       - COORDINATOR_ENROLLMENT_ALLOWLIST_FILE=/var/lib/trustfl/public/allowlist.json
       - COORDINATOR_INSECURE_DEV_AUTH=${COORDINATOR_INSECURE_DEV_AUTH:-false}
-      - FL_MIN_CLIENTS=${FL_MIN_CLIENTS:-3}
+      - FL_MIN_CLIENTS=${FL_MIN_CLIENTS:-${FL_NUM_CLIENTS:-3}}
       - FL_NUM_CLIENTS=${FL_NUM_CLIENTS:-3}
       - FL_NUM_ROUNDS=${FL_NUM_ROUNDS:-3}
       - FL_MAX_UPDATE_NORM=${FL_MAX_UPDATE_NORM:-1.0}
@@ -227,6 +227,7 @@ services:
     profiles: ["client-001"]
     environment:
       FL_CLIENT_ID: client_001
+      FL_COMPOSE_CLIENT_PROFILE: "true"
       FL_NUM_CLIENTS: ${FL_NUM_CLIENTS:-3}
       FL_KEYS_DIR: /var/lib/trustfl/keys
       FL_IDENTITY_PATH: /var/lib/trustfl/keys/client_001/private.pem
@@ -262,6 +263,7 @@ services:
     profiles: ["client-002"]
     environment:
       FL_CLIENT_ID: client_002
+      FL_COMPOSE_CLIENT_PROFILE: "true"
       FL_NUM_CLIENTS: ${FL_NUM_CLIENTS:-3}
       FL_KEYS_DIR: /var/lib/trustfl/keys
       FL_IDENTITY_PATH: /var/lib/trustfl/keys/client_002/private.pem
@@ -289,6 +291,7 @@ services:
     profiles: ["client-003"]
     environment:
       FL_CLIENT_ID: client_003
+      FL_COMPOSE_CLIENT_PROFILE: "true"
       FL_NUM_CLIENTS: ${FL_NUM_CLIENTS:-3}
       FL_KEYS_DIR: /var/lib/trustfl/keys
       FL_IDENTITY_PATH: /var/lib/trustfl/keys/client_003/private.pem
@@ -316,7 +319,8 @@ services:
     profiles: ["client-004"]
     environment:
       FL_CLIENT_ID: client_004
-      FL_NUM_CLIENTS: ${FL_NUM_CLIENTS:-4}
+      FL_COMPOSE_CLIENT_PROFILE: "true"
+      FL_NUM_CLIENTS: ${FL_NUM_CLIENTS:-3}
       FL_KEYS_DIR: /var/lib/trustfl/keys
       FL_IDENTITY_PATH: /var/lib/trustfl/keys/client_004/private.pem
       FL_FEDERATION_ID: ${FL_FEDERATION_ID:-fed-default}

@@ -1,0 +1,16 @@
+# Test-only public fixture values. No credentials or deployable image digests.
+global:
+  imageDigest: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+api:
+  image:
+    digest: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+coordinator:
+  image:
+    digest: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+dashboard:
+  image:
+    digest: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+config:
+  blockchainRpcUrl: https://rpc.example.invalid
+  ipfsUrl: https://ipfs.example.invalid
+  corsAllowedOrigins: https://dashboard.example.invalid

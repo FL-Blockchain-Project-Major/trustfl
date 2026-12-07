@@ -235,6 +235,84 @@ jobs:
       - run: npm audit --omit=dev --audit-level=high
       - run: npm test
 
+  deployment-manifests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0
+        with:
+          python-version: "3.11"
+
+      - name: Install manifest validation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install pyyaml
+
+      - name: Install pinned Kustomize, Helm, and kubeconform
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          mkdir -p "$HOME/.local/bin"
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+          curl -fsSLo /tmp/kustomize.tar.gz \
+            https://github.com/kubernetes-sigs/kustomize/releases/download/kustomize/v5.6.0/kustomize_v5.6.0_linux_amd64.tar.gz
+          echo "54e4031ddc4e7fc59e408da29e7c646e8e57b8088c51b84b3df0864f47b5148f  /tmp/kustomize.tar.gz" | sha256sum --check
+          tar -xzf /tmp/kustomize.tar.gz -C "$HOME/.local/bin" kustomize
+
+          curl -fsSLo /tmp/helm.tar.gz \
+            https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz
+          echo "fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179  /tmp/helm.tar.gz" | sha256sum --check
+          tar -xzf /tmp/helm.tar.gz -C /tmp linux-amd64/helm
+          install /tmp/linux-amd64/helm "$HOME/.local/bin/helm"
+
+          curl -fsSLo /tmp/kubeconform.tar.gz \
+            https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
+          echo "95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73  /tmp/kubeconform.tar.gz" | sha256sum --check
+          tar -xzf /tmp/kubeconform.tar.gz -C "$HOME/.local/bin" kubeconform
+
+          kustomize version
+          helm version --short
+          kubeconform -v
+
+      - name: Render and validate production Kustomize overlay
+        env:
+          API_HOST: api.example.invalid
+          DASHBOARD_HOST: dashboard.example.invalid
+          COORDINATOR_HOST: coordinator.example.invalid
+          BLOCKCHAIN_RPC_URL: https://rpc.example.invalid
+          CORS_ALLOWED_ORIGINS: https://dashboard.example.invalid
+          IPFS_URL: https://ipfs.example.invalid
+          API_IMAGE_DIGEST: sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+          COORDINATOR_IMAGE_DIGEST: sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+          CLIENT_IMAGE_DIGEST: sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+          DASHBOARD_IMAGE_DIGEST: sha256:dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+        run: |
+          python scripts/render_k8s.py > /tmp/trustfl-kustomize.yaml
+          python scripts/validate_rendered_deployment.py /tmp/trustfl-kustomize.yaml
+
+      - name: Lint, render, and validate Helm chart
+        run: |
+          helm lint deploy/helm/trustfl --values deploy/helm/trustfl/ci-values.yaml
+          helm template trustfl deploy/helm/trustfl \
+            --namespace trustfl \
+            --values deploy/helm/trustfl/ci-values.yaml \
+            > /tmp/trustfl-helm.yaml
+          python scripts/validate_rendered_deployment.py /tmp/trustfl-helm.yaml
+
+      - name: Validate rendered manifests against Kubernetes schemas
+        run: |
+          kubeconform \
+            -strict \
+            -summary \
+            -kubernetes-version 1.31.0 \
+            /tmp/trustfl-kustomize.yaml \
+            /tmp/trustfl-helm.yaml
+
   docker-build:
     needs: [python-tests, frontend-tests, contract-tests, zk-tests]
     runs-on: ubuntu-24.04
@@ -251,10 +329,10 @@ jobs:
           npm ci
           npm run build
           cd ../..
-          docker build -t trustfl-api -t ghcr.io/sayam-1705/trustfl/api:ci -f apps/api/Dockerfile .
-          docker build -t trustfl-coordinator -t ghcr.io/sayam-1705/trustfl/coordinator:ci -f apps/coordinator/Dockerfile .
-          docker build -t trustfl-client -t ghcr.io/sayam-1705/trustfl/client:ci -f apps/client/Dockerfile .
-          docker build -t trustfl-dashboard -t ghcr.io/sayam-1705/trustfl/dashboard:ci apps/dashboard
+          docker build -t trustfl-api -t ghcr.io/fl-blockchain-project-major/trustfl/api:ci -f apps/api/Dockerfile .
+          docker build -t trustfl-coordinator -t ghcr.io/fl-blockchain-project-major/trustfl/coordinator:ci -f apps/coordinator/Dockerfile .
+          docker build -t trustfl-client -t ghcr.io/fl-blockchain-project-major/trustfl/client:ci -f apps/client/Dockerfile .
+          docker build -t trustfl-dashboard -t ghcr.io/fl-blockchain-project-major/trustfl/dashboard:ci apps/dashboard
 
 
       - name: Smoke-test Python package imports inside client image

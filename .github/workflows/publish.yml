@@ -10,7 +10,7 @@
 # separate workflow files is unreliable (only works for the same workflow file),
 # so the gate is implemented as explicit required jobs in this file.
 #
-# Image namespace: ghcr.io/sayam-1705/trustfl/<service>
+# Image namespace: ghcr.io/fl-blockchain-project-major/trustfl/<service>
 #   Packages are created automatically on first push if the GITHUB_TOKEN has
 #   packages:write permission and the repository owner has granted it.
 #
@@ -209,7 +209,7 @@ jobs:
           # Image name uses github.repository_owner (lowercase) to match the
           # GHCR namespace.  The ${{ lower(…) }} expression ensures no case
           # mismatch between the tag push and the package namespace.
-          images: ghcr.io/${{ github.repository_owner }}/trustfl/${{ matrix.service }}
+          images: ghcr.io/fl-blockchain-project-major/trustfl/${{ matrix.service }}
           tags: |
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
@@ -235,7 +235,7 @@ jobs:
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
       - name: Sign and verify image digest
         env:
-          IMAGE: ghcr.io/${{ github.repository_owner }}/trustfl/${{ matrix.service }}@${{ steps.build.outputs.digest }}
+          IMAGE: ghcr.io/fl-blockchain-project-major/trustfl/${{ matrix.service }}@${{ steps.build.outputs.digest }}
           REPOSITORY: ${{ github.repository }}
         run: |
           cosign sign --yes "$IMAGE"
@@ -245,6 +245,6 @@ jobs:
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8
         with:
-          subject-name: ghcr.io/${{ github.repository_owner }}/trustfl/${{ matrix.service }}
+          subject-name: ghcr.io/fl-blockchain-project-major/trustfl/${{ matrix.service }}
           subject-digest: ${{ steps.build.outputs.digest }}
           push-to-registry: true

@@ -97,7 +97,9 @@ class ClientService:
         lifecycle: ClientLifecycleStatus,
         key_expires_at: datetime | None = None,
     ) -> Client:
-        client = self.get_or_404(client_id)
+        client = self.repo.get_for_update(client_id)
+        if not client:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"Client '{client_id}' not found")
         now = datetime.now(UTC)
         if lifecycle == ClientLifecycleStatus.ACTIVE:
             if client.lifecycle_status == ClientLifecycleStatus.REVOKED:
@@ -121,13 +123,28 @@ class ClientService:
         return self.repo.save(client)
 
     def rotate_public_key(self, client_id: str, public_key_b64: str) -> Client:
-        client = self.get_or_404(client_id)
+        client = self.repo.get_for_update(client_id)
+        if not client:
+            raise HTTPException(status.HTTP_404_NOT_FOUND, f"Client '{client_id}' not found")
         if client.lifecycle_status == ClientLifecycleStatus.REVOKED:
             raise HTTPException(status.HTTP_409_CONFLICT, "Revoked identities cannot rotate keys")
         if client.public_key_b64 == public_key_b64:
             raise HTTPException(
                 status.HTTP_409_CONFLICT, "New public key must differ from current key"
             )
+        duplicate = self.repo.get_by_public_key(public_key_b64)
+        if duplicate and duplicate.id != client_id:
+            raise HTTPException(status.HTTP_409_CONFLICT, "Public key is already enrolled")
+        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+            try:
+                from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+                raw_key = base64.b64decode(public_key_b64, validate=True)
+                Ed25519PublicKey.from_public_bytes(raw_key)
+            except (ValueError, TypeError):
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid Ed25519 public key"
+                ) from None
         client.public_key_b64 = public_key_b64
         client.key_version += 1
         client.is_active = False

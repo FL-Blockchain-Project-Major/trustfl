@@ -25,6 +25,7 @@ import math
 import os
 import threading
 import time
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -431,15 +432,25 @@ class CoordinatorState:
 
     def register_client(self, cid: str, capabilities: dict[str, Any]) -> bool:
         """Reserve a new client before chain/DB I/O, then commit atomically."""
+        rotation_from: str | None = None
         with self.lock:
             pubkey = capabilities.get("pubkey") or capabilities.get("public_key")
             existing = self.registered_clients.get(cid)
             if existing and existing.get("pubkey") != pubkey:
-                logger.warning("Rejecting key substitution for enrolled client %s", cid)
-                observability_metrics.inc(
-                    "trustfl_client_registrations_total", {"result": "rejected"}
-                )
-                return False
+                if (
+                    os.getenv("ENVIRONMENT", "development").lower() != "production"
+                    or not self.persistence
+                    or not hasattr(self.persistence, "authorized_client")
+                ):
+                    logger.warning("Rejecting key substitution for enrolled client %s", cid)
+                    observability_metrics.inc(
+                        "trustfl_client_registrations_total", {"result": "rejected"}
+                    )
+                    return False
+                rotation_from = existing.get("pubkey")
+                if cid in self._inflight_registrations:
+                    return False
+                self._inflight_registrations.add(cid)
             if cid not in self.registered_clients:
                 if cid in self._inflight_registrations:
                     return False
@@ -459,17 +470,43 @@ class CoordinatorState:
                         )
                         return False
                 self._inflight_registrations.add(cid)
-            else:
+            elif rotation_from is None:
                 # Re-registration after disconnect
+                try:
+                    if pubkey:
+                        self.key_registry.register(cid, pubkey)
+                except (TypeError, ValueError):
+                    return False
                 self.registered_clients[cid]["status"] = "ONLINE"
+                self.registered_clients[cid]["lifecycle"] = "ACTIVE"
                 self.registered_clients[cid]["last_heartbeat"] = time.time()
+                self.registered_clients[cid]["capabilities"] = capabilities
                 self.registered_clients[cid].pop("training_started_at", None)
                 if self.persistence:
                     self.persistence.heartbeat(cid)
                 logger.info("Client re-registered: %s", cid)
                 return True
         try:
-            if self.blockchain_client and not self.blockchain_client.register_client(cid, pubkey):
+            if rotation_from is not None:
+                try:
+                    with self.persistence.authorized_client(cid) as authorization:
+                        if (
+                            not authorization
+                            or not authorization.active
+                            or not pubkey
+                            or not hmac.compare_digest(authorization.public_key_b64, str(pubkey))
+                        ):
+                            if authorization:
+                                self._deactivate_local_identity(cid, authorization.lifecycle)
+                            else:
+                                self._deactivate_local_identity(cid, "REVOKED")
+                            return False
+                except Exception:
+                    logger.exception(
+                        "Unable to verify current identity before key rotation for %s", cid
+                    )
+                    return False
+            elif self.blockchain_client and not self.blockchain_client.register_client(cid, pubkey):
                 return False
             if self.persistence:
                 try:
@@ -478,16 +515,32 @@ class CoordinatorState:
                     logger.warning("Client %s enrollment persistence rejected: %s", cid, exc)
                     return False
             with self.lock:
-                if cid in self.registered_clients:
-                    return False
-                self.registered_clients[cid] = {
-                    "status": "ONLINE",
-                    "lifecycle": "ACTIVE",
-                    "last_heartbeat": time.time(),
-                    "registered_at": time.time(),
-                    "capabilities": capabilities,
-                    "pubkey": pubkey,
-                }
+                if rotation_from is not None:
+                    current = self.registered_clients.get(cid)
+                    if not current or current.get("pubkey") != rotation_from:
+                        return False
+                    self.key_registry.register(cid, str(pubkey))
+                    current.update(
+                        {
+                            "status": "ONLINE",
+                            "lifecycle": "ACTIVE",
+                            "last_heartbeat": time.time(),
+                            "capabilities": capabilities,
+                            "pubkey": pubkey,
+                        }
+                    )
+                    self.pending_updates.pop(cid, None)
+                else:
+                    if cid in self.registered_clients:
+                        return False
+                    self.registered_clients[cid] = {
+                        "status": "ONLINE",
+                        "lifecycle": "ACTIVE",
+                        "last_heartbeat": time.time(),
+                        "registered_at": time.time(),
+                        "capabilities": capabilities,
+                        "pubkey": pubkey,
+                    }
                 self._inflight_registrations.discard(cid)
                 before_round = self.current_round
                 self._start_next_round_if_ready_locked()
@@ -643,6 +696,7 @@ class CoordinatorState:
             return False
 
         committed = False
+        authorization_stack = ExitStack()
         try:
             if not self._valid_update_parameters(
                 parameters, num_examples, metrics, reference_parameters=expected_shape_ref
@@ -722,6 +776,31 @@ class CoordinatorState:
                     )
                     return False
                 verified = True
+
+            if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                if not self.persistence or not hasattr(self.persistence, "authorized_client"):
+                    logger.error("Production update has no authoritative client store")
+                    return False
+                try:
+                    authorization = authorization_stack.enter_context(
+                        self.persistence.authorized_client(cid)
+                    )
+                except Exception:
+                    logger.exception(
+                        "Unable to verify current authorization state before processing update from %s",
+                        cid,
+                    )
+                    return False
+                if (
+                    not authorization
+                    or not authorization.active
+                    or authorization.public_key_b64 != self._local_public_key(cid)
+                ):
+                    if authorization:
+                        self._deactivate_local_identity(cid, authorization.lifecycle)
+                    else:
+                        self._deactivate_local_identity(cid, "REVOKED")
+                    return False
 
             try:
                 artifact_data = canonical_artifact_bytes(parameters, num_examples, metrics)
@@ -847,28 +926,35 @@ class CoordinatorState:
                 self._audit_rejection(update_id, cid, round_id, nonce, "sha256:rejected", reason)
                 return False
 
-            with self.lock:
-                if self.current_round != round_id or not self._round_active or cid in self.pending_updates:
-                    return False
-                if signed_update and not self.update_verifier.consume_nonce(signed_update):
-                    return False
-                self.pending_updates[cid] = {
-                    "client_id": cid,
-                    "parameters": parameters,
-                    "num_examples": num_examples,
-                    "metrics": metrics,
-                    "update_id": update_id,
-                    "artifact_uri": stored_artifact.uri if stored_artifact else None,
-                    "artifact_hash": artifact_hash,
-                }
-                self._inflight_updates.discard(cid)
-                self._inflight_nonces.discard(nonce)
-                committed = True
-                self._save_recovery_locked()
-                should_aggregate = (
-                    set(self.pending_updates.keys()) >= set(self.active_clients)
-                    and len(self.pending_updates) >= self.min_clients
+            if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                committed, should_aggregate = self._commit_pending_update(
+                    cid,
+                    round_id,
+                    nonce,
+                    signed_update,
+                    parameters,
+                    num_examples,
+                    metrics,
+                    update_id,
+                    stored_artifact.uri if stored_artifact else None,
+                    artifact_hash,
                 )
+                authorization_stack.close()
+            else:
+                committed, should_aggregate = self._commit_pending_update(
+                    cid,
+                    round_id,
+                    nonce,
+                    signed_update,
+                    parameters,
+                    num_examples,
+                    metrics,
+                    update_id,
+                    stored_artifact.uri if stored_artifact else None,
+                    artifact_hash,
+                )
+            if not committed:
+                return False
             observability_metrics.inc("trustfl_updates_total", {"result": "accepted"})
             observability_metrics.observe(
                 "trustfl_update_processing_seconds", time.perf_counter() - submit_started
@@ -880,16 +966,61 @@ class CoordinatorState:
                     self._aggregate_round(timed_out=False)
             return True
         finally:
-            if not committed:
-                with self.lock:
-                    self._inflight_updates.discard(cid)
-                    self._inflight_nonces.discard(nonce)
+            try:
+                authorization_stack.close()
+            finally:
+                if not committed:
+                    with self.lock:
+                        self._inflight_updates.discard(cid)
+                        self._inflight_nonces.discard(nonce)
+
+    def _commit_pending_update(
+        self,
+        cid: str,
+        round_id: int,
+        nonce: str,
+        signed_update: SignedUpdate | None,
+        parameters: list[list[float]],
+        num_examples: int,
+        metrics: dict[str, float],
+        update_id: str,
+        artifact_uri: str | None,
+        artifact_hash: str,
+    ) -> tuple[bool, bool]:
+        with self.lock:
+            if (
+                self.current_round != round_id
+                or not self._round_active
+                or cid in self.pending_updates
+            ):
+                return False, False
+            if signed_update and not self.update_verifier.consume_nonce(signed_update):
+                return False, False
+            self.pending_updates[cid] = {
+                "client_id": cid,
+                "parameters": parameters,
+                "num_examples": num_examples,
+                "metrics": metrics,
+                "update_id": update_id,
+                "artifact_uri": artifact_uri,
+                "artifact_hash": artifact_hash,
+            }
+            self._inflight_updates.discard(cid)
+            self._inflight_nonces.discard(nonce)
+            self._save_recovery_locked()
+            should_aggregate = (
+                set(self.pending_updates.keys()) >= set(self.active_clients)
+                and len(self.pending_updates) >= self.min_clients
+            )
+            return True, should_aggregate
 
     def _is_update_submitted_or_pending(self, update_id: str) -> bool:
         if not self.blockchain_client:
             return False
         try:
-            if hasattr(self.blockchain_client, "has_pending_operation") and self.blockchain_client.has_pending_operation(
+            if hasattr(
+                self.blockchain_client, "has_pending_operation"
+            ) and self.blockchain_client.has_pending_operation(
                 "UpdateRegistry", "submitUpdate", "update", update_id
             ):
                 return True
@@ -935,7 +1066,9 @@ class CoordinatorState:
         ref = self.global_parameters if reference_parameters is None else reference_parameters
         if ref and (
             len(parameters) != len(ref)
-            or any(len(layer) != len(expected) for layer, expected in zip(parameters, ref, strict=True))
+            or any(
+                len(layer) != len(expected) for layer, expected in zip(parameters, ref, strict=True)
+            )
         ):
             return False
         return True
@@ -979,9 +1112,7 @@ class CoordinatorState:
             compact_pending: dict[str, Any] = {}
             for p_cid, p_entry in self.pending_updates.items():
                 if use_external_artifacts and p_entry.get("artifact_uri"):
-                    compact_pending[p_cid] = {
-                        k: v for k, v in p_entry.items() if k != "parameters"
-                    }
+                    compact_pending[p_cid] = {k: v for k, v in p_entry.items() if k != "parameters"}
                 else:
                     compact_pending[p_cid] = p_entry
 
@@ -990,13 +1121,19 @@ class CoordinatorState:
                 pending_commit_payload = {
                     k: v
                     for k, v in self._pending_commit.items()
-                    if not (use_external_artifacts and self._pending_commit.get("artifact_saved") and k == "parameters")
+                    if not (
+                        use_external_artifacts
+                        and self._pending_commit.get("artifact_saved")
+                        and k == "parameters"
+                    )
                 }
                 pending_commit_payload["aggregated_uids"] = sorted(
                     self._pending_commit.get("aggregated_uids", set())
                 )
 
-            include_global = not (use_external_artifacts and self._global_model_version != INITIAL_MODEL_VERSION)
+            include_global = not (
+                use_external_artifacts and self._global_model_version != INITIAL_MODEL_VERSION
+            )
             self.persistence.save_recovery_state(
                 self.current_round,
                 {
@@ -1046,24 +1183,130 @@ class CoordinatorState:
         now = time.time()
         if not cid or not nonce or abs(now - ts) > 60:
             return False
+
+        message = _wire_message("trustfl-request-v1", cid, method, path, timestamp, nonce)
+        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+            if not self.persistence or not hasattr(self.persistence, "authorized_client"):
+                logger.error("Production request authorization has no authoritative client store")
+                return False
+            try:
+                with self.persistence.authorized_client(cid) as authorization:
+                    if not authorization:
+                        self._deactivate_local_identity(cid, "REVOKED")
+                        return False
+                    if not authorization.active:
+                        self._deactivate_local_identity(cid, authorization.lifecycle)
+                        return False
+                    if self._local_public_key(cid) != authorization.public_key_b64:
+                        self._deactivate_local_identity(cid, "PENDING")
+                        return False
+                    return self._verify_request_signature(
+                        cid,
+                        authorization.public_key_b64,
+                        message,
+                        nonce,
+                        signature,
+                        now,
+                    )
+            except Exception:
+                logger.exception("Unable to verify current authorization state for client %s", cid)
+                return False
+
+        with self.lock:
+            info = self.registered_clients.get(cid)
+            if not info or info.get("lifecycle") != "ACTIVE" or not info.get("pubkey"):
+                return False
+            public_key_b64 = info["pubkey"]
+        return self._verify_request_signature(cid, public_key_b64, message, nonce, signature, now)
+
+    def _local_public_key(self, cid: str) -> str | None:
+        with self.lock:
+            info = self.registered_clients.get(cid)
+            return info.get("pubkey") if info else None
+
+    def _deactivate_local_identity(self, cid: str, lifecycle: str) -> None:
+        with self.lock:
+            info = self.registered_clients.get(cid)
+            if not info:
+                return
+            info["lifecycle"] = lifecycle
+            info["status"] = "OFFLINE"
+            self.key_registry.unregister(cid)
+            self.pending_updates.pop(cid, None)
+
+    def _verify_request_signature(
+        self,
+        cid: str,
+        public_key_b64: str,
+        message: bytes,
+        nonce: str,
+        signature: str,
+        now: float,
+    ) -> bool:
+        with self.lock:
+            info = self.registered_clients.get(cid)
+            if (
+                not info
+                or info.get("lifecycle") != "ACTIVE"
+                or info.get("pubkey") != public_key_b64
+            ):
+                return False
+            expiry = self._request_nonces.get(nonce)
+            if expiry and expiry > now:
+                return False
+            if not _verify_public_key_signature(public_key_b64, message, signature):
+                return False
+            self._request_nonces[nonce] = now + 120
+            stale = [value for value, until in self._request_nonces.items() if until <= now]
+            for value in stale:
+                del self._request_nonces[value]
+            return True
+
+    def verify_registration_proof(
+        self, cid: str, public_key_b64: str, nonce: str, signature: str
+    ) -> bool:
+        """Verify proof of possession against the live API enrollment record."""
+        if not cid or not public_key_b64 or not nonce or not signature:
+            return False
+        message = _wire_message("trustfl-registration-v1", cid, public_key_b64, nonce)
+        now = time.time()
+        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+            if not self.persistence or not hasattr(self.persistence, "authorized_client"):
+                logger.error("Production registration has no authoritative client store")
+                return False
+            try:
+                with self.persistence.authorized_client(cid) as authorization:
+                    if not authorization:
+                        self._deactivate_local_identity(cid, "REVOKED")
+                        return False
+                    if not authorization.active:
+                        self._deactivate_local_identity(cid, authorization.lifecycle)
+                        return False
+                    if not hmac.compare_digest(authorization.public_key_b64, public_key_b64):
+                        self._deactivate_local_identity(cid, "PENDING")
+                        return False
+                    return self._verify_registration_signature(
+                        public_key_b64, message, nonce, signature, now
+                    )
+            except Exception:
+                logger.exception("Unable to verify enrollment state for client %s", cid)
+                return False
+        return self._verify_registration_signature(public_key_b64, message, nonce, signature, now)
+
+    def _verify_registration_signature(
+        self, public_key_b64: str, message: bytes, nonce: str, signature: str, now: float
+    ) -> bool:
         with self.lock:
             expiry = self._request_nonces.get(nonce)
             if expiry and expiry > now:
                 return False
-            info = self.registered_clients.get(cid)
-            if not info or info.get("lifecycle") != "ACTIVE" or not info.get("pubkey"):
+            if not _verify_public_key_signature(public_key_b64, message, signature):
                 return False
-            valid = _verify_public_key_signature(
-                info["pubkey"],
-                _wire_message("trustfl-request-v1", cid, method, path, timestamp, nonce),
-                signature,
-            )
-            if valid:
-                self._request_nonces[nonce] = now + 120
-                stale = [value for value, until in self._request_nonces.items() if until <= now]
-                for value in stale:
-                    del self._request_nonces[value]
-            return valid
+            self._request_nonces[nonce] = now + 120
+            stale = [value for value, until in self._request_nonces.items() if until <= now]
+            for value in stale:
+                del self._request_nonces[value]
+            return True
 
     # ------------------------------------------------------------------
     # Monitor (called by background thread — acquires lock internally)
@@ -1385,7 +1628,9 @@ class CoordinatorState:
                     round_id, model_version
                 )
             except OSError as exc:
-                logger.warning("Blockchain finalize_round(%d) failed (%s); will retry", round_id, exc)
+                logger.warning(
+                    "Blockchain finalize_round(%d) failed (%s); will retry", round_id, exc
+                )
                 finalized = False
             if not finalized:
                 if self.persistence and self.blockchain_client:
@@ -1897,10 +2142,6 @@ class _Handler(BaseHTTPRequestHandler):
         signature = str(capabilities.get("registration_signature", ""))
         if not cid or not pubkey or not nonce or not signature:
             return False
-        if not _verify_public_key_signature(
-            pubkey, _wire_message("trustfl-registration-v1", cid, pubkey, nonce), signature
-        ):
-            return False
         allowlist: dict[str, str] = {}
         allowlist_raw = os.getenv("COORDINATOR_ENROLLMENT_ALLOWLIST")
         if allowlist_raw:
@@ -1921,12 +2162,20 @@ class _Handler(BaseHTTPRequestHandler):
                     exc,
                 )
                 return False
+        if not isinstance(allowlist, dict):
+            logger.error("Coordinator enrollment allowlist must be a JSON object")
+            return False
         expected_key = allowlist.get(cid)
-        # An explicit per-client allow-list is mandatory outside explicitly
-        # insecure development.  A shared token is only a second dev factor.
-        if expected_key:
-            return hmac.compare_digest(str(expected_key), str(pubkey))
-        return False
+        if not isinstance(expected_key, str) or not expected_key:
+            return False
+        # The allowlist binds approved client IDs. The shared API database
+        # authoritatively binds the currently active key, allowing controlled
+        # key rotation without trusting a stale allowlist key value.
+        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+            return self.state.verify_registration_proof(cid, str(pubkey), nonce, signature)
+        if not hmac.compare_digest(expected_key, str(pubkey)):
+            return False
+        return self.state.verify_registration_proof(cid, str(pubkey), nonce, signature)
 
     def _request_authorized(self, cid: str) -> bool:
         if self._insecure_dev_enabled():
@@ -1958,7 +2207,12 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError):
-            logger.warning("Client closed connection before receiving %s %s response (%d)", self.command, self.path, code)
+            logger.warning(
+                "Client closed connection before receiving %s %s response (%d)",
+                self.command,
+                self.path,
+                code,
+            )
         finally:
             del payload
 

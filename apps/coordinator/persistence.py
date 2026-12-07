@@ -7,11 +7,21 @@ import logging
 import os
 import socket
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class ClientAuthorizationState:
+    public_key_b64: str
+    lifecycle: str
+    active: bool
 
 
 class CoordinatorPersistence:
@@ -57,6 +67,41 @@ class CoordinatorPersistence:
 
     def _session(self):
         return self.SessionLocal()
+
+    @contextmanager
+    def authorized_client(self, client_id: str) -> Iterator[ClientAuthorizationState | None]:
+        """Hold a shared database row lock while a client request is authenticated."""
+        with self._session() as db:
+            with db.begin():
+                client = (
+                    db.query(self.Client)
+                    .filter(
+                        self.Client.id == client_id,
+                        self.Client.federation_id == self.federation_id,
+                    )
+                    .with_for_update(read=True)
+                    .one_or_none()
+                )
+                now = datetime.now(UTC)
+                expires_at = client.key_expires_at if client is not None else None
+                if expires_at is not None and expires_at.tzinfo is None:
+                    expires_at = expires_at.replace(tzinfo=UTC)
+                active = bool(
+                    client
+                    and client.is_active
+                    and client.lifecycle_status == self.ClientLifecycleStatus.ACTIVE
+                    and (expires_at is None or expires_at > now)
+                    and client.federation.status == self.FederationStatus.ACTIVE
+                )
+                yield (
+                    ClientAuthorizationState(
+                        public_key_b64=client.public_key_b64,
+                        lifecycle=client.lifecycle_status.value,
+                        active=active,
+                    )
+                    if client is not None
+                    else None
+                )
 
     def acquire_lease(self, ttl_seconds: int = 30) -> bool:
         """Acquire or renew the federation lease; increment fencing on takeover."""

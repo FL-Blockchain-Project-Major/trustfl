@@ -28,6 +28,7 @@ except ImportError:  # pragma: no cover
     fcntl = None  # type: ignore[assignment]
 
 logger = logging.getLogger("trustfl.crypto.provision")
+MAX_PROVISIONED_CLIENTS = 4
 
 
 def validate_client_counts(
@@ -88,6 +89,10 @@ def provision_client_identities(
         Dictionary mapping client_id to base64 public key.
     """
     num_c, _ = validate_client_counts(num_clients, min_clients)
+    if num_c > MAX_PROVISIONED_CLIENTS:
+        raise ValueError(
+            f"Local Compose provisioning supports at most {MAX_PROVISIONED_CLIENTS} clients"
+        )
     root = Path(keys_dir).resolve()
     root.mkdir(parents=True, exist_ok=True)
 
@@ -98,7 +103,9 @@ def provision_client_identities(
     if unknown_ids := configured_dirs.keys() - client_ids:
         raise ValueError(f"Unknown client IDs in client_key_dirs: {', '.join(sorted(unknown_ids))}")
     if client_key_dirs is not None and configured_dirs.keys() != client_ids:
-        raise ValueError("client_key_dirs must provide a private directory for every configured client")
+        raise ValueError(
+            "client_key_dirs must provide a private directory for every configured client"
+        )
     resolved_dirs = [
         configured_dirs.get(client_id, root / client_id) for client_id in sorted(client_ids)
     ]
@@ -123,7 +130,9 @@ def provision_client_identities(
         client_dir.mkdir(parents=True, exist_ok=True)
         key_file = client_dir / "private.pem"
         if key_file.exists() and key_file.stat().st_mode & 0o077:
-            raise PermissionError(f"private key file must not be group/world accessible: {key_file}")
+            raise PermissionError(
+                f"private key file must not be group/world accessible: {key_file}"
+            )
 
         identity = ClientIdentity.load_or_generate(cid, key_file)
         allowlist[cid] = identity.public_key_b64

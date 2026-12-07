@@ -6,6 +6,9 @@ from .base import BaseRepository
 class ClientRepository(BaseRepository[Client]):
     model = Client
 
+    def get_for_update(self, client_id: str) -> Client | None:
+        return self.db.query(Client).filter(Client.id == client_id).with_for_update().one_or_none()
+
     def get_by_federation(self, federation_id: str) -> list[Client]:
         return self.db.query(Client).filter(Client.federation_id == federation_id).all()
 

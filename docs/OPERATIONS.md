@@ -112,10 +112,17 @@ proxy when it is published.
 sample counts before FedAvg, limiting a single client’s influence. A round with
 fewer than `FL_MIN_CLIENTS` accepted updates is recorded as `FAILED`, never
 finalized. Keep one private key per client host and never mount private keys
-into the coordinator. API lifecycle/key-rotation records do not currently
-hot-synchronize with the coordinator's in-memory or restored request-key
-registry; do not treat an API update or coordinator restart alone as immediate
-revocation or completed end-to-end key rotation.
+into the coordinator. In production, the coordinator verifies every signed
+registration and request against the current active client record in the
+shared PostgreSQL database while holding a row-level shared lock. API
+suspension, revocation, key rotation, or key expiry therefore takes effect on
+the next authorization check; database errors fail closed. Rotation sets the
+new key to `PENDING`; activate it administratively, then re-register using the
+new client-side key. The coordinator replaces its cached key only after that
+proof is verified. A coordinator restart restores the current database key and
+still checks live lifecycle state. The on-chain registry does not store key
+versions; it remains an audit/contract gate, not the source of live signature
+authorization.
 
 Production coordinator admission requires a verified ZKP before storage,
 aggregation, or blockchain submission. Do not treat a stored proof’s validity

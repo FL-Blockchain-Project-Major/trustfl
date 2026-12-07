@@ -25,6 +25,7 @@ K8S_BASE = DEPLOY_DIR / "k8s" / "base"
 K8S_PROD = DEPLOY_DIR / "k8s" / "overlays" / "production"
 HELM_DIR = DEPLOY_DIR / "helm" / "trustfl"
 
+IMAGE_REGISTRY = "ghcr.io/fl-blockchain-project-major/trustfl"
 DIGEST_RE = re.compile(r"^sha256:[a-f0-9]{64}$")
 MUTABLE_TAGS = {"latest", "dev", "master", "main", "staging", "head"}
 
@@ -52,8 +53,35 @@ def validate_image_immutability(errors: list[str]) -> None:
     # 4. K8s base deployment: must not hardcode :latest
     for dep_file in ("api-deployment.yaml", "coordinator-deployment.yaml"):
         dep_text = (K8S_BASE / dep_file).read_text(encoding="utf-8")
-        if re.search(r"image:\s*ghcr\.io/sayam-1705/trustfl/\w+:latest", dep_text):
+        if re.search(rf"image:\s*{re.escape(IMAGE_REGISTRY)}/\w+:latest", dep_text):
             errors.append(f"K8s base manifest {dep_file} hardcodes ':latest' image tag")
+
+
+def validate_image_registry(errors: list[str]) -> None:
+    """Keep deployment image references aligned with the release publisher."""
+    publish_workflow = (ROOT / ".github" / "workflows" / "publish.yml").read_text(encoding="utf-8")
+    if f"images: {IMAGE_REGISTRY}/" not in publish_workflow:
+        errors.append("Publish workflow does not publish to the canonical GHCR namespace")
+    if f"subject-name: {IMAGE_REGISTRY}/" not in publish_workflow:
+        errors.append("Publish workflow attests images under a different GHCR namespace")
+    if f"IMAGE: {IMAGE_REGISTRY}/" not in publish_workflow:
+        errors.append("Publish workflow signs images under a different GHCR namespace")
+
+    files = (
+        ROOT / ".github" / "workflows" / "ci.yml",
+        ROOT / "docker-compose.published.yml",
+        K8S_BASE / "api-deployment.yaml",
+        K8S_BASE / "coordinator-deployment.yaml",
+        K8S_BASE / "dashboard-deployment.yaml",
+        K8S_PROD / "kustomization.yaml",
+        HELM_DIR / "values.yaml",
+    )
+    for path in files:
+        text = path.read_text(encoding="utf-8")
+        if IMAGE_REGISTRY not in text:
+            errors.append(f"{path.relative_to(ROOT)} does not use {IMAGE_REGISTRY}")
+        if "ghcr.io/sayam-1705/trustfl" in text:
+            errors.append(f"{path.relative_to(ROOT)} uses the obsolete GHCR namespace")
 
 
 def validate_secrets_management(errors: list[str]) -> None:
@@ -168,6 +196,7 @@ def main() -> None:
     print("--> Validating TrustFL production deployment configuration...")
     errors: list[str] = []
     validate_image_immutability(errors)
+    validate_image_registry(errors)
     validate_secrets_management(errors)
     validate_security_hardening(errors)
     validate_production_invariants(errors)

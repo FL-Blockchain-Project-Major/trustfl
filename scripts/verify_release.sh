@@ -9,7 +9,7 @@ REPO="${2:-FL-Blockchain-Project-Major/trustfl}"
 
 if [[ -z "$IMAGE" ]]; then
   echo "Usage: $0 <image-reference-with-digest> [github-repo-slug]" >&2
-  echo "Example: $0 ghcr.io/sayam-1705/trustfl/api@sha256:..." >&2
+  echo "Example: $0 ghcr.io/fl-blockchain-project-major/trustfl/api@sha256:..." >&2
   exit 1
 fi
 

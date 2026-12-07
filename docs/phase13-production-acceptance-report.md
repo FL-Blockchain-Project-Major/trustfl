@@ -225,3 +225,77 @@ Verified via `tests/integration/distributed/test_phase13_production_acceptance.p
 1. **External Infrastructure Required for Integration CI**: Live `ipfs daemon` and `hardhat node` are exercised by the standard integration suite. CI runners must provide the Kubo CLI and Node.js/Hardhat dependencies; their absence is a test failure, not a skip.
 2. **Multi-Machine WAN Testing**: Physical multi-host deployment across distinct cloud/edge VMs was **not executed** on this single-host environment and remains an operational verification step on target infrastructure.
 3. **YOLOv8n Payload Size Through Reverse Proxies**: Resolved in NGINX configs (`docs/DEPLOYMENT_SCENARIOS.md`, `docs/SCENARIO_3_WALKTHROUGH.md`) by keeping `client_max_body_size 1M;` as the server default and allowing `client_max_body_size 128M;` specifically on `location = /submit` to match `COORDINATOR_MAX_BODY_BYTES=134217728`, and updated Kubernetes/Helm ingress manifests (`deploy/k8s/base/ingress.yaml`, `deploy/helm/trustfl/templates/ingress.yaml`) to `proxy-body-size: "128m"`.
+
+## Phase 3B.1 Remediation Recheck — 2026-12-08
+
+This recheck supersedes the earlier Phase 3B.1 validation matrix above where
+results differ. The worktree is on `main`, based on
+`301b89c5a5c8dc5cc1c848b6b04f2753142e3ca7`; the remediation changes are
+uncommitted, so there is no remediation commit SHA.
+
+### Changes and local verification
+
+- GHCR image references now use
+  `ghcr.io/fl-blockchain-project-major/trustfl`. Deployment validation checks
+  image references against the publish workflow.
+- CI now defines pinned Kustomize, Helm, and kubeconform validation for the
+  production overlay and Helm chart, with fixture values and no real secrets.
+- Compose provisioning enforces the four-client topology limit and persistent
+  private-key storage; unsupported or inactive identities fail closed.
+- API client lifecycle mutations and coordinator authorization now synchronize
+  against the authoritative database record. Stale credentials fail closed,
+  key rotation requires re-enrollment, and coordinator update handling keeps
+  authorization locked through durable side effects.
+- `.venv/bin/pytest tests/ -q -rA --tb=short`: **355 passed, 1 skipped**.
+  The skipped test is the opt-in VisDrone acceptance test; it was not run with
+  real VisDrone data in this recheck.
+- JavaScript suites: dashboard **12 passed**, ZKP **8 passed**, Solidity
+  contracts **23 passed**.
+- `.venv/bin/ruff check .`, `scripts/validate_deployment.py`, and
+  `scripts/validate_supply_chain.py` passed.
+- Kustomize 5.6.0 and Helm 3.16.4 rendered successfully. Helm lint passed.
+  kubeconform 0.6.7 validated **33 resources: 33 valid, 0 invalid, 0 errors**
+  against Kubernetes 1.31 schemas. Custom rendered-resource checks passed for
+  both Kustomize and Helm output.
+- API, coordinator, client, and dashboard images were built locally. The
+  client image build succeeded on retry after a transient PyPI timeout.
+
+### CI and Compose evidence
+
+The latest available Actions run is
+[47888274652](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/47888274652),
+on commit `301b89c5a5c8dc5cc1c848b6b04f2753142e3ca7`, not on this uncommitted
+worktree. Its seven existing jobs all succeeded: `python-tests`,
+`frontend-tests`, `contract-tests`, `zk-tests`, `supply-chain`, `docker-build`,
+and `compose-e2e`. That run predates the local workflow change and does not
+include the new `deployment-manifests` job; it is not CI evidence for this
+remediation.
+
+A local Compose lifecycle run finalized rounds 1–3, verified all three signed
+clients in each round, and observed artifacts and confirmed on-chain
+finalizations. Its separate dashboard assertion did not follow Next.js's HTTP
+308 redirect and therefore failed while parsing the redirect body as JSON.
+The repository CI script does follow redirects. A later attempt to run the
+complete local script was stopped during image builds after discovering that it
+regenerates the pre-existing ignored `datasets/sample/` directory; the script
+had written its 30-image mock fixture there. Per the user's instruction, that
+generated fixture is retained. The complete local Compose script therefore
+does **not** count as passed for this recheck.
+
+### Remaining limitations and decision
+
+- No Actions run has tested the uncommitted changes. The new
+  `deployment-manifests` job and all current-worktree CI results remain
+  unverified.
+- The full Compose E2E script did not complete successfully in this worktree.
+- Local Trivy and Gitleaks binaries were unavailable; their successful checks
+  in the Actions run above apply only to its recorded base commit.
+- Coordinator authorization concurrency was covered with unit tests and
+  SQLite/fakes, but not with a dedicated live PostgreSQL row-lock concurrency
+  test.
+- Independent-host WAN acceptance remains **NOT EXECUTED**.
+
+**Phase 3B.1 remains INCOMPLETE.** Local unit/suite tests and deployment
+rendering pass, but current-worktree CI, full Compose E2E, live PostgreSQL
+concurrency, and independent-host WAN acceptance are not all verified. Do not
+claim production readiness or proceed to Phase 4.

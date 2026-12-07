@@ -119,7 +119,7 @@ All release images are signed with Cosign. Verify before pulling:
 
 ```bash
 export TRUSTFL_VERSION=0.1.0
-export IMAGE_REGISTRY=ghcr.io/sayam-1705/trustfl
+export IMAGE_REGISTRY=ghcr.io/fl-blockchain-project-major/trustfl
 
 for service in api coordinator client dashboard; do
   cosign verify \
@@ -202,9 +202,9 @@ values files.
 
 ```bash
 # Each component must use its own immutable image digest.
-export API_DIGEST="$(crane digest ghcr.io/sayam-1705/trustfl/api:0.1.0)"
-export COORDINATOR_DIGEST="$(crane digest ghcr.io/sayam-1705/trustfl/coordinator:0.1.0)"
-export DASHBOARD_DIGEST="$(crane digest ghcr.io/sayam-1705/trustfl/dashboard:0.1.0)"
+export API_DIGEST="$(crane digest ghcr.io/fl-blockchain-project-major/trustfl/api:0.1.0)"
+export COORDINATOR_DIGEST="$(crane digest ghcr.io/fl-blockchain-project-major/trustfl/coordinator:0.1.0)"
+export DASHBOARD_DIGEST="$(crane digest ghcr.io/fl-blockchain-project-major/trustfl/dashboard:0.1.0)"
 
 # Install or upgrade with per-component digests and non-secret settings:
 helm upgrade --install trustfl deploy/helm/trustfl \
@@ -242,7 +242,7 @@ coordinator or API version.
 ```bash
 # Run as a one-off Job in Kubernetes (recommended)
 kubectl run trustfl-migrate \
-  --image=ghcr.io/sayam-1705/trustfl/api:${TRUSTFL_VERSION} \
+  --image=ghcr.io/fl-blockchain-project-major/trustfl/api:${TRUSTFL_VERSION} \
   --restart=Never \
   --env="DATABASE_URL=${DATABASE_URL}" \
   --command -- alembic -c apps/api/alembic.ini upgrade head
@@ -258,7 +258,7 @@ kubectl delete pod/trustfl-migrate
 ```bash
 # Roll back one migration step
 kubectl run trustfl-migrate-down \
-  --image=ghcr.io/sayam-1705/trustfl/api:${TRUSTFL_VERSION} \
+  --image=ghcr.io/fl-blockchain-project-major/trustfl/api:${TRUSTFL_VERSION} \
   --restart=Never \
   --env="DATABASE_URL=${DATABASE_URL}" \
   --command -- alembic -c apps/api/alembic.ini downgrade -1
@@ -331,7 +331,7 @@ curl -H "Authorization: Bearer ${API_READ_KEY}" \
 
 ```bash
 # Update the image tag
-kubectl set image deployment/trustfl-api api=ghcr.io/sayam-1705/trustfl/api:NEW_VERSION -n trustfl
+kubectl set image deployment/trustfl-api api=ghcr.io/fl-blockchain-project-major/trustfl/api:NEW_VERSION -n trustfl
 
 # Monitor rollout (waits for readinessProbe)
 kubectl rollout status deployment/trustfl-api -n trustfl --timeout=5m
@@ -348,7 +348,7 @@ ensuring the DB fencing lease is released.
 ```bash
 # Upgrade coordinator (the Recreate strategy handles lease release)
 kubectl set image deployment/trustfl-coordinator coordinator=\
-ghcr.io/sayam-1705/trustfl/coordinator:NEW_VERSION -n trustfl
+ghcr.io/fl-blockchain-project-major/trustfl/coordinator:NEW_VERSION -n trustfl
 
 # Monitor (expect brief downtime while the old pod stops and new one starts)
 kubectl rollout status deployment/trustfl-coordinator -n trustfl --timeout=5m
@@ -384,16 +384,28 @@ kubectl rollout status deployment/trustfl-coordinator -n trustfl --timeout=5m
 
 ### Client key rotation and revocation boundary
 
-The API exposes administrative lifecycle and key-rotation endpoints, but its
-database state is not currently synchronized with the coordinator's in-memory
-request-key registry. Persisted coordinator keys are also restored after a
-restart. Therefore, changing a client's API lifecycle to `SUSPENDED` or
-`REVOKED`, changing the static allowlist, or restarting the coordinator is **not
-by itself a complete immediate revocation mechanism**. The key-rotation
-endpoint likewise does not complete end-to-end coordinator key replacement.
-Pause the federation and block the client's network access at the ingress or
-firewall while the operator resolves the authorization state; do not report
-the identity as revoked until coordinator enforcement is independently verified.
+Production coordinator authorization is synchronized to the API's shared
+PostgreSQL database, not to a long-lived in-memory lifecycle cache. Each signed
+registration and request reads the current client row under a shared row lock;
+only an active, unexpired key bound to the coordinator's federation is accepted.
+For updates, the coordinator holds that lock from the authorization check
+through durable recording and blockchain submission. Lifecycle/key changes
+take an exclusive row lock, serializing them with an in-flight authorized
+update. A database error fails closed. After `SUSPENDED`, `REVOKED`, or key
+expiry commits, subsequent signed requests with the old identity are rejected
+without restarting the coordinator.
+
+Key rotation changes the API record to the replacement key and `PENDING`;
+there is no overlap window in which the old key remains accepted. After an
+administrator activates the new key, provision it on the client and re-register
+with a fresh proof of possession. The coordinator updates its cached key only
+when the signed registration matches the current active database key. A restart
+restores the current API key and still performs live checks. The operator
+allowlist remains a client-ID gate; its old key value is not authoritative after
+the API activates a rotated key. The blockchain ClientRegistry has no key
+version field and retains its registration record; it is not the source of
+request signature authorization. Continue to require the coordinator's
+signature, ZKP, API authentication, and blockchain checks.
 
 ### Emergency credential replacement
 
@@ -431,7 +443,7 @@ The following limitations are documented and not yet resolved:
 | **Coordinator is single-instance** | Coordinator downtime = FL pause | Recreate deployment keeps downtime minimal; DB lease prevents split-brain |
 | **ZKP verification is ~1.4s/call** | Limits client update throughput at high client counts | Acceptable for the current scale; batch verification or native implementation required for 100+ concurrent clients |
 | **IPFS replication is operator-managed** | An endpoint health check and `IPFS_MIN_REPLICAS` setting do not prove that every artifact is durably replicated | Verify pin/replication and retrieval behavior with the selected provider before production |
-| **Client lifecycle is not hot-synchronized** | API suspension/revocation/key rotation does not immediately update the coordinator's restored request-key registry | Pause federation and enforce network denial; treat lifecycle changes as incomplete until coordinator-side enforcement exists |
+| **Blockchain registry has no client key versions** | The on-chain record retains the original public-key string; current authorization is enforced by the API database and coordinator signature checks | Treat the chain record as audit/contract state, not as the active public-key authority; include contract migration if on-chain key rotation becomes a requirement |
 | **ZKP files exceed ConfigMap limit** | The WASM artifact is over 1 MiB and cannot be mounted from a Kubernetes ConfigMap | Provision the read-only `trustfl-zkp-artifacts` PVC and populate it with the verified artifacts |
 | **No horizontal scalability demonstrated** | Cannot claim HA without evidence | Multi-instance API has been configured; coordinator cannot scale horizontally by design |
 | **Blockchain confirmation latency** | 15s–60s per round depending on network | Built-in retry/outbox pattern handles this; not suitable for sub-minute round cycles |
