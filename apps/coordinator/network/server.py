@@ -17,6 +17,7 @@ A background monitor thread fires every 0.5 s to:
 from __future__ import annotations
 
 import base64
+import gc
 import hmac
 import json
 import logging
@@ -327,9 +328,35 @@ class CoordinatorState:
                     if info.get("pubkey"):
                         self.key_registry.register(cid, info["pubkey"])
                 recovery = restored.get("recovery_state", {})
-                if isinstance(recovery, dict):
+                artifact = restored.get("global_artifact")
+                if artifact and self.storage_client:
+                    raw = self.storage_client.load_artifact(
+                        artifact["uri"], artifact["sha256_hash"]
+                    )
+                    restored_parameters = json.loads(raw)
+                    del raw
+                    if hash_parameters(restored_parameters) != artifact["model_version"]:
+                        raise ValueError("stored global-model version does not match artifact")
+                    self.global_parameters = restored_parameters
+                elif isinstance(recovery, dict) and recovery.get("global_parameters"):
                     self.global_parameters = recovery.get("global_parameters", [])
-                    self.pending_updates = recovery.get("pending_updates", {})
+                if isinstance(recovery, dict):
+                    restored_pending = recovery.get("pending_updates", {})
+                    if isinstance(restored_pending, dict):
+                        for p_entry in restored_pending.values():
+                            if (
+                                isinstance(p_entry, dict)
+                                and not p_entry.get("parameters")
+                                and p_entry.get("artifact_uri")
+                                and p_entry.get("artifact_hash")
+                                and self.storage_client
+                            ):
+                                u_raw = self.storage_client.load_artifact(
+                                    p_entry["artifact_uri"], p_entry["artifact_hash"]
+                                )
+                                p_entry["parameters"] = json.loads(u_raw).get("parameters", [])
+                                del u_raw
+                        self.pending_updates = restored_pending
                     fin = recovery.get("finalization", {})
                     if isinstance(fin, dict) and fin.get("pending"):
                         self._finalization_pending = True
@@ -341,16 +368,9 @@ class CoordinatorState:
                         pending_commit["aggregated_uids"] = set(
                             pending_commit.get("aggregated_uids", [])
                         )
+                        if not pending_commit.get("parameters") and self.global_parameters:
+                            pending_commit["parameters"] = self.global_parameters
                         self._pending_commit = pending_commit
-                artifact = restored.get("global_artifact")
-                if artifact and self.storage_client:
-                    raw = self.storage_client.load_artifact(
-                        artifact["uri"], artifact["sha256_hash"]
-                    )
-                    restored_parameters = json.loads(raw)
-                    if hash_parameters(restored_parameters) != artifact["model_version"]:
-                        raise ValueError("stored global-model version does not match artifact")
-                    self.global_parameters = restored_parameters
                 self._global_model_version = (
                     hash_parameters(self.global_parameters)
                     if self.global_parameters
@@ -712,6 +732,7 @@ class CoordinatorState:
                     if self.storage_client
                     else None
                 )
+                del artifact_data
                 artifact_hash = (
                     stored_artifact.sha256_hash
                     if stored_artifact
@@ -952,17 +973,35 @@ class CoordinatorState:
 
     def _save_recovery_locked(self) -> None:
         if self.persistence and self.current_round > 0:
+            # Avoid duplicating large weight arrays into Postgres recovery_state when
+            # the external artifact store already persists them durably.
+            use_external_artifacts = self.storage_client is not None
+            compact_pending: dict[str, Any] = {}
+            for p_cid, p_entry in self.pending_updates.items():
+                if use_external_artifacts and p_entry.get("artifact_uri"):
+                    compact_pending[p_cid] = {
+                        k: v for k, v in p_entry.items() if k != "parameters"
+                    }
+                else:
+                    compact_pending[p_cid] = p_entry
+
             pending_commit_payload = None
             if self._pending_commit is not None:
                 pending_commit_payload = {
-                    **self._pending_commit,
-                    "aggregated_uids": sorted(self._pending_commit.get("aggregated_uids", set())),
+                    k: v
+                    for k, v in self._pending_commit.items()
+                    if not (use_external_artifacts and self._pending_commit.get("artifact_saved") and k == "parameters")
                 }
+                pending_commit_payload["aggregated_uids"] = sorted(
+                    self._pending_commit.get("aggregated_uids", set())
+                )
+
+            include_global = not (use_external_artifacts and self._global_model_version != INITIAL_MODEL_VERSION)
             self.persistence.save_recovery_state(
                 self.current_round,
                 {
-                    "global_parameters": self.global_parameters,
-                    "pending_updates": self.pending_updates,
+                    "global_parameters": self.global_parameters if include_global else [],
+                    "pending_updates": compact_pending,
                     "verifier": self.update_verifier.snapshot_state(),
                     "finalization": {
                         "pending": self._finalization_pending,
@@ -1238,6 +1277,7 @@ class CoordinatorState:
                         "metrics": _avg_metrics([u["metrics"] for u in updates]),
                     }
                 )
+            del updates
             self._commit_round_progress(commit_state)
         except Exception as exc:
             logger.exception("Round %d aggregation failed unexpectedly: %s", round_id, exc)
@@ -1269,13 +1309,18 @@ class CoordinatorState:
         if not commit_state.get("artifact_saved"):
             if self.storage_client:
                 try:
-                    global_artifact = self.storage_client.save_artifact(
-                        json.dumps(parameters, separators=(",", ":")).encode(),
-                        model_version,
-                        round_id,
-                        None,
-                        None,
-                    )
+                    artifact_bytes = json.dumps(parameters, separators=(",", ":")).encode()
+                    try:
+                        global_artifact = self.storage_client.save_artifact(
+                            artifact_bytes,
+                            model_version,
+                            round_id,
+                            None,
+                            None,
+                        )
+                    finally:
+                        del artifact_bytes
+                        gc.collect()
                 except OSError as exc:
                     logger.warning(
                         "Global model artifact upload failed for round %d (%s); will retry",
@@ -1743,21 +1788,37 @@ class _Handler(BaseHTTPRequestHandler):
             self._respond_json(404, {"error": "not found"})
 
     def do_POST(self) -> None:
+        # Serialize heavy /submit JSON decoding/verification across threads so concurrent
+        # multi-client submissions cannot spike coordinator RSS simultaneously.
+        if self.path == "/submit":
+            sem = getattr(self, "_submit_semaphore", None)
+            if sem is not None:
+                with sem:
+                    self._handle_post_request()
+                    gc.collect()
+                return
+        self._handle_post_request()
+
+    def _handle_post_request(self) -> None:
         try:
             data = self._read_body()
         except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
             return
-        if self.path == "/register":
-            if not self._registration_authorized(data):
-                self._respond_json(401, {"error": "invalid enrollment proof or credential"})
-                return
-        elif not self._request_authorized(str(data.get("client_id", ""))):
-            self._respond_json(401, {"error": "client authentication required"})
-            return
         try:
-            self._do_post(data)
-        except (KeyError, TypeError, ValueError) as exc:
-            self._respond_json(400, {"error": f"invalid request: {exc}"})
+            if self.path == "/register":
+                if not self._registration_authorized(data):
+                    self._respond_json(401, {"error": "invalid enrollment proof or credential"})
+                    return
+            elif not self._request_authorized(str(data.get("client_id", ""))):
+                self._respond_json(401, {"error": "client authentication required"})
+                return
+            try:
+                self._do_post(data)
+            except (KeyError, TypeError, ValueError) as exc:
+                self._respond_json(400, {"error": f"invalid request: {exc}"})
+        finally:
+            data.clear()
+            del data
 
     def _do_post(self, data: dict[str, Any]) -> None:
         if self.path == "/register":
@@ -1810,7 +1871,10 @@ class _Handler(BaseHTTPRequestHandler):
             self._respond_json(413, {"error": "request body too large"})
             raise ValueError("request body too large")
         raw = self.rfile.read(length) if length else b"{}"
-        data = json.loads(raw)
+        try:
+            data = json.loads(raw)
+        finally:
+            del raw
         if not isinstance(data, dict):
             self._respond_json(400, {"error": "JSON body must be an object"})
             raise ValueError("JSON body must be an object")
@@ -1895,6 +1959,8 @@ class _Handler(BaseHTTPRequestHandler):
             self.wfile.write(payload)
         except (BrokenPipeError, ConnectionResetError):
             logger.warning("Client closed connection before receiving %s %s response (%d)", self.command, self.path, code)
+        finally:
+            del payload
 
 
 # ---------------------------------------------------------------------------
@@ -1955,6 +2021,9 @@ class CoordinatorServer:
             pass
 
         BoundHandler.state = state
+        BoundHandler._submit_semaphore = threading.Semaphore(
+            max(1, int(os.getenv("COORDINATOR_MAX_CONCURRENT_SUBMITS", "1")))
+        )
 
         class TimeoutThreadingHTTPServer(ThreadingHTTPServer):
             daemon_threads = True

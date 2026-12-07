@@ -16,6 +16,7 @@ Environment variables (override CLI):
 from __future__ import annotations
 
 import argparse
+import gc
 import logging
 import os
 import re
@@ -229,7 +230,12 @@ def _build_train_fn(
             for k, v in raw_metrics.items()
             if v is not None and isinstance(v, (int, float)) and not isinstance(v, bool)
         }
-        return model.get_parameters(), num_examples, wire_metrics
+        updated_params = model.get_parameters()
+        # Drop PyTorch/Ultralytics state before ZKP proof generation and JSON serialization
+        # so small container VMs do not hold training buffers alongside upload payloads.
+        del model
+        gc.collect()
+        return updated_params, num_examples, wire_metrics
 
     logger.info("Using real Ultralytics YOLO (%s) training on dataset: %s", model_name, images_dir)
     return real_train_fn

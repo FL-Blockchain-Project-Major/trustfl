@@ -16,7 +16,8 @@ Retry logic wraps every HTTP call (max_retries with exponential back-off).
 from __future__ import annotations
 
 import base64
-import hashlib
+import contextlib
+import gc
 import http.client
 import ipaddress
 import json
@@ -29,10 +30,11 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+from packages.crypto.trustfl_crypto.canonical import streaming_canonical_sha256_digest
 from packages.crypto.trustfl_crypto.keys import ClientIdentity, EnvironmentIdentityKeyStore
 from packages.crypto.trustfl_crypto.signer import UpdateSigner
 
@@ -252,8 +254,10 @@ class DistributedClientAgent:
             return False
 
         global_params = instructions.get("global_parameters", [])
-        config = instructions.get("config", {})
+        config = dict(instructions.get("config", {}))
         model_version = str(config.get("model_version", "initial"))
+        # Drop our reference to instructions without mutating the returned dict.
+        del instructions
 
         cached = self._cached_round_submission
         if (
@@ -264,12 +268,15 @@ class DistributedClientAgent:
             new_params = cached["params"]
             n_examples = cached["n_examples"]
             metrics = cached["metrics"]
+            del global_params
         else:
             # 3. Train with timeout.  Training heartbeats carry this state so the
             # coordinator can distinguish healthy CPU-bound work from a silent
             # client when deciding whether a round deadline has actually expired.
             self.status = "TRAINING"
             result = self._train_with_timeout(round_id, global_params, config)
+            del global_params
+            gc.collect()
             if result is None:
                 self.status = "FAILED"
                 return False
@@ -284,17 +291,21 @@ class DistributedClientAgent:
                 "signed_at": 0.0,
             }
 
-        # 4. Submit update
-        submitted = self._submit_update(
-            round_id,
-            new_params,
-            n_examples,
-            metrics,
-            model_version,
-        )
+        # 4. Submit update (keep heartbeats alive while generating ZKP, signing, and posting)
+        self.status = "TRAINING"
+        with self._keep_alive_heartbeat():
+            submitted = self._submit_update(
+                round_id,
+                new_params,
+                n_examples,
+                metrics,
+                model_version,
+            )
         if submitted:
             self._cached_round_submission = None
             self.last_round_submitted = round_id
+        del new_params
+        gc.collect()
         self.status = "IDLE"
         return submitted
 
@@ -373,13 +384,10 @@ class DistributedClientAgent:
 
             private_commitment = (
                 int.from_bytes(
-                    hashlib.sha256(
-                        json.dumps(
-                            {"parameters": params, "num_examples": n_examples, "metrics": metrics},
-                            sort_keys=True,
-                            separators=(",", ":"),
-                        ).encode()
-                    ).digest(),
+                    streaming_canonical_sha256_digest(
+                        {"parameters": params, "num_examples": n_examples, "metrics": metrics},
+                        sort_keys=True,
+                    ),
                     "big",
                 )
                 % 21888242871839275222246405745257275088548364400416034343698204186575808495617
@@ -416,30 +424,10 @@ class DistributedClientAgent:
         resp = self._post("/submit", payload)
         return bool(resp and resp.get("accepted"))
 
-    def _train_with_timeout(
-        self,
-        round_id: int,
-        global_params: list[list[float]],
-        config: dict[str, Any],
-    ) -> tuple | None:
-        """Run train_fn while preserving liveness heartbeats.
-
-        Training real YOLO models can legitimately exceed a coordinator's
-        heartbeat interval.  The polling thread cannot send heartbeats while it
-        waits for training, so use a small companion thread to retain the
-        client's active lease without changing coordinator timeout semantics.
-        """
-        result_holder: list[Any] = [None]
-        exc_holder: list[Exception | None] = [None]
+    @contextlib.contextmanager
+    def _keep_alive_heartbeat(self) -> Iterator[None]:
+        """Keep coordinator heartbeats flowing during blocking CPU or upload work."""
         heartbeat_stop = threading.Event()
-
-        def _run() -> None:
-            try:
-                result_holder[0] = self.train_fn(round_id, global_params, config)
-            except Exception as exc:
-                exc_holder[0] = exc
-
-        t = threading.Thread(target=_run, daemon=True)
         heartbeat_interval = min(max(self.poll_interval, 0.1), 5.0)
 
         def _keep_alive() -> None:
@@ -456,11 +444,39 @@ class DistributedClientAgent:
             daemon=True,
             name=f"training-heartbeat-{self.client_id}",
         )
-        t.start()
         heartbeat_thread.start()
-        t.join(timeout=self.training_timeout)
-        heartbeat_stop.set()
-        heartbeat_thread.join(timeout=heartbeat_interval + 1.0)
+        try:
+            yield
+        finally:
+            heartbeat_stop.set()
+            heartbeat_thread.join(timeout=heartbeat_interval + 1.0)
+
+    def _train_with_timeout(
+        self,
+        round_id: int,
+        global_params: list[list[float]],
+        config: dict[str, Any],
+    ) -> tuple | None:
+        """Run train_fn while preserving liveness heartbeats.
+
+        Training real YOLO models can legitimately exceed a coordinator's
+        heartbeat interval.  The polling thread cannot send heartbeats while it
+        waits for training, so use a small companion thread to retain the
+        client's active lease without changing coordinator timeout semantics.
+        """
+        result_holder: list[Any] = [None]
+        exc_holder: list[Exception | None] = [None]
+
+        def _run() -> None:
+            try:
+                result_holder[0] = self.train_fn(round_id, global_params, config)
+            except Exception as exc:
+                exc_holder[0] = exc
+
+        t = threading.Thread(target=_run, daemon=True)
+        with self._keep_alive_heartbeat():
+            t.start()
+            t.join(timeout=self.training_timeout)
         if t.is_alive():
             logger.warning(
                 "[%s] Training timed out after %.1f s", self.client_id, self.training_timeout

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
 import shlex
 import subprocess
 from dataclasses import dataclass
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 FIELD_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617
 
@@ -32,9 +35,12 @@ class ZKPVerifier:
     No proof material is included in exceptions or logs.
     """
 
-    def __init__(self, command: str | None = None, timeout_seconds: float = 10.0) -> None:
+    def __init__(self, command: str | None = None, timeout_seconds: float | None = None) -> None:
         self.command = command or os.getenv("ZKP_VERIFY_COMMAND", "")
-        self.timeout_seconds = timeout_seconds
+        if timeout_seconds is None:
+            self.timeout_seconds = float(os.getenv("ZKP_VERIFY_TIMEOUT_SECONDS", "30.0"))
+        else:
+            self.timeout_seconds = float(timeout_seconds)
         if not self.command:
             raise RuntimeError("ZKP_VERIFY_COMMAND is required for mandatory proof verification")
 
@@ -102,5 +108,6 @@ class ZKPVerifier:
             if not isinstance(result, dict) or result.get("valid") is not True:
                 return ProofVerificationResult(False, "INVALID_PROOF")
             return ProofVerificationResult(True)
-        except (OSError, subprocess.SubprocessError, ValueError, TypeError):
+        except (OSError, subprocess.SubprocessError, ValueError, TypeError) as exc:
+            logger.warning("ZKP verifier subprocess error (%s)", type(exc).__name__)
             return ProofVerificationResult(False, "VERIFIER_ERROR")

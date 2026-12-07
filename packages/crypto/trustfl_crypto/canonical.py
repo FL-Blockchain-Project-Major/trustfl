@@ -141,13 +141,27 @@ def canonical_artifact_bytes(
     ).encode("utf-8")
 
 
+def streaming_canonical_sha256_digest(payload: Any, *, sort_keys: bool = True) -> bytes:
+    """Compute SHA-256 digest of compact JSON without materializing a full buffer."""
+    hasher = hashlib.sha256()
+    encoder = json.JSONEncoder(sort_keys=sort_keys, separators=(",", ":"))
+    for chunk in encoder.iterencode(payload):
+        hasher.update(chunk.encode("utf-8"))
+    return hasher.digest()
+
+
 def hash_artifact(
     parameters: list,
     num_examples: int,
     metrics: dict[str, float],
 ) -> str:
-    """Hash the exact canonical artifact payload used by storage."""
-    digest = hashlib.sha256(canonical_artifact_bytes(parameters, num_examples, metrics)).hexdigest()
+    """Hash the exact canonical artifact payload used by storage without double-buffering."""
+    payload = {
+        "metrics": {k: float(v) for k, v in (metrics or {}).items()},
+        "num_examples": int(num_examples),
+        "parameters": _normalize_params(parameters),
+    }
+    digest = streaming_canonical_sha256_digest(payload, sort_keys=True).hex()
     return f"sha256:{digest}"
 
 
@@ -158,8 +172,7 @@ def hash_parameters(parameters: list) -> str:
     Parameters is a list of lists of floats.
     Returns "sha256:<hex>".
     """
-    raw = json.dumps(parameters, separators=(",", ":")).encode("utf-8")
-    digest = hashlib.sha256(raw).hexdigest()
+    digest = streaming_canonical_sha256_digest(parameters, sort_keys=False).hex()
     return f"sha256:{digest}"
 
 

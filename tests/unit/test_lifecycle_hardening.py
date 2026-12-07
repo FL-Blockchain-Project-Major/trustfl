@@ -648,11 +648,13 @@ def test_http_server_completes_three_rounds_with_three_clients_via_deferred_aggr
     )
     port = srv._httpd.server_address[1]
     srv.start()
+    http = requests.Session()
+    http.trust_env = False
     try:
         identities = {cid: ClientIdentity.generate(cid) for cid in ("client_001", "client_002", "client_003")}
         signers = {cid: UpdateSigner(ident, "fed-default") for cid, ident in identities.items()}
         for cid, ident in identities.items():
-            r = requests.post(
+            r = http.post(
                 f"http://127.0.0.1:{port}/register",
                 json={
                     "client_id": cid,
@@ -666,9 +668,9 @@ def test_http_server_completes_three_rounds_with_three_clients_via_deferred_aggr
             deadline = time.monotonic() + 10.0
             instr = None
             while time.monotonic() < deadline:
-                st = requests.get(f"http://127.0.0.1:{port}/status", timeout=5).json()
+                st = http.get(f"http://127.0.0.1:{port}/status", timeout=5).json()
                 if st["current_round"] == round_num:
-                    instr = requests.get(
+                    instr = http.get(
                         f"http://127.0.0.1:{port}/round/instructions/client_001",
                         headers={"X-TrustFL-Client-ID": "client_001"},
                         timeout=5,
@@ -687,7 +689,7 @@ def test_http_server_completes_three_rounds_with_three_clients_via_deferred_aggr
                     num_examples=10,
                     metrics={"loss": 0.1},
                 )
-                r = requests.post(
+                r = http.post(
                     f"http://127.0.0.1:{port}/submit",
                     json={
                         "client_id": cid,
