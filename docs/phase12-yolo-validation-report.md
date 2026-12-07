@@ -1,6 +1,6 @@
 # TrustFL Phase 2 YOLO Validation
 
-> **Acceptance decision: INCOMPLETE.** The remediation and genuine VisDrone acceptance passed locally, including an independent sequence-disjoint test partition. Phase 2 remains incomplete because no GitHub Actions run covers the current worktree changes; the available seven-job run covers only the base commit.
+> **Acceptance decision: COMPLETE.** The remediation and genuine VisDrone acceptance passed locally, including an independent sequence-disjoint test partition. All seven GitHub Actions jobs also passed on commit `424a459e3d843e3a9033adf56242abc27094638a`.
 
 ## Root causes and corrections
 
@@ -79,12 +79,11 @@ No dataset or checkpoint was committed.
 - `PYTHONPATH=packages/ml_core .venv/bin/pytest tests/unit/ml/test_partition_preparation.py -q` — **passed**, 4 tests.
 - `.venv/bin/ruff check datasets/tools/visdrone_prep/prepare.py scripts/run_yolo_fl.py tests/unit/ml/test_partition_preparation.py tests/integration/distributed/test_visdrone_acceptance.py` — **passed**.
 - `.venv/bin/python -m py_compile datasets/tools/visdrone_prep/prepare.py scripts/run_yolo_fl.py tests/unit/ml/test_partition_preparation.py tests/unit/ml/test_yolo_phase2.py tests/integration/distributed/test_visdrone_acceptance.py` — **passed**.
-- `.venv/bin/pytest -q` — **passed**, 315 tests collected, no failures; the opt-in genuine VisDrone test was skipped in this generic run and passed separately above.
-- GitHub Actions run [47807027584](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/47807027584) passed `python-tests`, `contract-tests`, `supply-chain`, `frontend-tests`, `zk-tests`, `docker-build`, and `compose-e2e` on base commit `c59ac68c7192df062df62d5d52efa6463f332e59`. It does **not** include the current worktree changes.
-- A new GitHub Actions run could not be queried or started because `gh` is unauthenticated. Therefore there is no post-change CI run URL or job result to report.
+- `.venv/bin/pytest -q` — **passed**, 315 tests collected (314 passed, 1 skipped); the opt-in genuine VisDrone test was skipped in this generic run and passed separately above.
+- GitHub Actions run [47833177658](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/47833177658) completed successfully on `main` at commit `424a459e3d843e3a9033adf56242abc27094638a`. All seven jobs passed: `python-tests` (314 passed, 1 opt-in VisDrone test skipped), `contract-tests`, `supply-chain`, `frontend-tests`, `zk-tests`, `docker-build`, and `compose-e2e`.
 
 ## Limitations and completion decision
 
 - Real-data acceptance, independent test evaluation, explicit class transfer, sample-limit checks, and reproducible benchmark evidence have been verified.
 - The federated result trails the centralized baseline, and rare-category AP remains low; this run establishes observed behavior, not production detector quality.
-- **Phase 2 remains INCOMPLETE** until all seven CI jobs pass on the current changes. No Phase 3 work was started.
+- **Phase 2 is COMPLETE.** The independent held-out test results, local full suite, genuine VisDrone acceptance, and all seven CI jobs satisfy the Phase 2 gates. Phase 3 acceptance is tracked separately in [`phase13-production-acceptance-report.md`](./phase13-production-acceptance-report.md).
