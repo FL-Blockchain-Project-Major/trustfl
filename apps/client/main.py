@@ -198,6 +198,7 @@ def _build_train_fn(
             num_clients=num_clients,
             val_images_dir=val_target_images,
             val_annotations_dir=val_target_ann,
+            val_max_samples=max_samples,
         )
         # Must be the actual number of samples used, never max_samples
         num_examples = train_metrics["samples_trained"]
@@ -205,7 +206,7 @@ def _build_train_fn(
         eval_metrics = model.evaluate_on_dataset(
             images_dir=val_target_images,
             annotations_dir=val_target_ann,
-            max_samples=min(max_samples, 10),
+            max_samples=max_samples,
             client_index=client_index,
             num_clients=num_clients,
             image_size=train_cfg.image_size,

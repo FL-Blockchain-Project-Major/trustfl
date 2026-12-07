@@ -97,6 +97,7 @@ class TrustFLYOLOClient(FlowerClient):
             max_samples=self.config.dataset_config.max_samples,
             val_images_dir=val_img_dir,
             val_annotations_dir=val_ann_dir,
+            val_max_samples=self.config.dataset_config.val_max_samples,
         )
 
         val_metrics = self.model.evaluate_on_dataset(
@@ -145,6 +146,7 @@ class TrustFLYOLOClient(FlowerClient):
         val_metrics = self.model.evaluate_on_dataset(
             images_dir=val_img_dir,
             annotations_dir=val_ann_dir,
+            max_samples=self.config.dataset_config.val_max_samples,
             image_size=self.config.training_config.image_size,
             batch_size=self.config.training_config.batch_size,
         )

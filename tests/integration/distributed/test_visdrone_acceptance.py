@@ -30,7 +30,12 @@ class TestRealVisDroneAcceptance(unittest.TestCase):
     def test_real_visdrone_federated_beats_untrained_and_tracks_baseline(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_path = Path(tmp)
-            evidence_file = tmp_path / "evidence.json"
+            evidence_file = Path(
+                os.getenv(
+                    "TRUSTFL_PHASE2_EVIDENCE_PATH",
+                    "docs/phase12-yolo-validation-evidence.json",
+                )
+            )
             parts_dir = tmp_path / "partitions"
 
             run_yolo_fl_main(
@@ -61,9 +66,32 @@ class TestRealVisDroneAcceptance(unittest.TestCase):
             data = json.loads(evidence_file.read_text(encoding="utf-8"))
             self.assertFalse(data["is_simulated"])
             self.assertTrue(data["dataset"]["train_val_disjoint_verified"])
+            self.assertFalse(data["dataset"]["test_partition_present"])
+            self.assertEqual(
+                data["validation_protocol"]["images_evaluated"],
+                data["dataset"]["held_out_val_samples"],
+            )
+            self.assertEqual(
+                data["validation_protocol"]["split_sha256"],
+                data["dataset"]["splits"]["global_val"]["combined_sha256"],
+            )
             self.assertEqual(
                 data["model_provenance"]["weights_sha256"],
                 KNOWN_WEIGHT_SHA256["yolov8n.pt"],
+            )
+            self.assertEqual(
+                data["model_provenance"]["weight_adaptation"]["class_mapping"]["car"],
+                "car",
+            )
+            self.assertGreater(
+                data["model_provenance"]["weight_adaptation"][
+                    "class_head_output_tensors_transferred"
+                ],
+                0,
+            )
+            self.assertIn(
+                "people",
+                data["model_provenance"]["weight_adaptation"]["unmapped_target_classes"],
             )
 
             init_map50 = data["initial_baseline"]["map50"]

@@ -13,6 +13,7 @@ Runs:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -21,6 +22,7 @@ import shutil
 import sys
 import time
 from datetime import UTC, datetime
+from importlib.metadata import version
 from pathlib import Path
 from typing import Any
 
@@ -86,6 +88,35 @@ def _l1_l2_delta(
     return round(l1, 6), round(math.sqrt(l2_sq), 6)
 
 
+def _directory_sha256(directory: Path) -> tuple[str, int]:
+    if not directory.is_dir():
+        raise FileNotFoundError(f"Dataset directory not found: {directory}")
+    files = sorted(path for path in directory.rglob("*") if path.is_file())
+    digest = hashlib.sha256()
+    for path in files:
+        digest.update(path.relative_to(directory).as_posix().encode("utf-8"))
+        digest.update(b"\0")
+        with path.open("rb") as stream:
+            for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(chunk)
+    return digest.hexdigest(), len(files)
+
+
+def _split_provenance(images_dir: Path, annotations_dir: Path) -> dict[str, Any]:
+    images_sha256, image_count = _directory_sha256(images_dir)
+    annotations_sha256, annotation_count = _directory_sha256(annotations_dir)
+    combined = hashlib.sha256(
+        f"images:{images_sha256}\nannotations:{annotations_sha256}".encode()
+    ).hexdigest()
+    return {
+        "images_sha256": images_sha256,
+        "image_count": image_count,
+        "annotations_sha256": annotations_sha256,
+        "annotation_count": annotation_count,
+        "combined_sha256": combined,
+    }
+
+
 def _ensure_clean_partitions(
     *,
     raw_images: Path,
@@ -148,6 +179,13 @@ def _ensure_clean_partitions(
             raise RuntimeError(f"Duplicate samples across client partitions: {overlap_clients}")
         seen_train |= train_names
 
+    centralized_names = {
+        path.name for path in Path(manifest["centralized_train"]["images_dir"]).iterdir()
+        if path.is_file()
+    }
+    if centralized_names != seen_train:
+        raise RuntimeError("Centralized training split is not the exact union of client splits")
+
     return manifest
 
 
@@ -207,8 +245,24 @@ def main(argv: list[str] | None = None) -> None:
     global_val_ann = Path(manifest["global_val"]["annotations_dir"])
     centralized_img = Path(manifest["centralized_train"]["images_dir"])
     centralized_ann = Path(manifest["centralized_train"]["annotations_dir"])
+    split_provenance = {
+        "global_val": _split_provenance(global_val_img, global_val_ann),
+        "centralized_train": _split_provenance(centralized_img, centralized_ann),
+        "clients": {
+            cid: _split_provenance(Path(meta["train_images_dir"]), Path(meta["train_annotations_dir"]))
+            for cid, meta in manifest["clients"].items()
+        },
+    }
+    raw_images = Path("datasets/raw/visdrone/images")
+    raw_annotations = Path("datasets/raw/visdrone/annotations")
+    source_provenance = {
+        "images_sha256": _directory_sha256(raw_images)[0],
+        "annotations_sha256": _directory_sha256(raw_annotations)[0],
+    }
+    manifest_path = partitions_base / "dataset_manifest.json"
 
     client_ids = [f"client_{i}" for i in range(args.num_clients)]
+    client_training_configs: dict[str, dict[str, Any]] = {}
     base_training_cfg = TrainingConfig(
         model_name=args.model,
         weights_path=resolved_weights,
@@ -257,11 +311,14 @@ def main(argv: list[str] | None = None) -> None:
                 annotations_dir=c_meta["train_annotations_dir"],
                 val_images_dir=str(global_val_img),
                 val_annotations_dir=str(global_val_ann),
+                max_samples=args.samples_per_client,
+                val_max_samples=args.val_samples,
                 num_classes=10,
             ),
             training_config=c_cfg,
             model_version=f"mod_{args.model}_visdrone_v2",
         )
+        client_training_configs[cid] = c_cfg.to_dict()
 
     def client_fn(cid: str) -> TrustFLYOLOClient:
         return TrustFLYOLOClient(client_configs[cid])
@@ -291,7 +348,7 @@ def main(argv: list[str] | None = None) -> None:
     initial_eval = global_model.evaluate_on_dataset(
         images_dir=global_val_img,
         annotations_dir=global_val_ann,
-        max_samples=None,
+        max_samples=args.val_samples,
         image_size=args.image_size,
         batch_size=args.batch_size,
         conf_threshold=0.001,
@@ -338,18 +395,20 @@ def main(argv: list[str] | None = None) -> None:
             conf_threshold=0.001,
             iou_threshold=0.6,
         )
+        centralized_training_config = cent_cfg.to_dict()
         cent_train_metrics = cent_model.train_on_dataset(
             images_dir=centralized_img,
             annotations_dir=centralized_ann,
             config=cent_cfg,
-            max_samples=None,
+            max_samples=args.num_clients * args.samples_per_client,
             val_images_dir=global_val_img,
             val_annotations_dir=global_val_ann,
+            val_max_samples=args.val_samples,
         )
         cent_eval = cent_model.evaluate_on_dataset(
             images_dir=global_val_img,
             annotations_dir=global_val_ann,
-            max_samples=None,
+            max_samples=args.val_samples,
             image_size=args.image_size,
             batch_size=args.batch_size,
             conf_threshold=0.001,
@@ -402,7 +461,7 @@ def main(argv: list[str] | None = None) -> None:
         global_eval = global_model.evaluate_on_dataset(
             images_dir=global_val_img,
             annotations_dir=global_val_ann,
-            max_samples=None,
+            max_samples=args.val_samples,
             image_size=args.image_size,
             batch_size=args.batch_size,
             conf_threshold=0.001,
@@ -454,12 +513,20 @@ def main(argv: list[str] | None = None) -> None:
             "cpu_count": os.cpu_count(),
             "torch": torch.__version__,
             "ultralytics": ultralytics.__version__,
+            "dependencies": {
+                name: version(name)
+                for name in ("numpy", "torch", "torchvision", "ultralytics", "Pillow", "opencv-python")
+            },
+            "device": args.device,
+            "cuda_available": torch.cuda.is_available(),
+            "cuda_device": torch.cuda.get_device_name(0) if torch.cuda.is_available() else None,
         },
         "model_provenance": {
             "model_name": args.model,
-            "weights_path": resolved_weights,
+            "weights_filename": Path(resolved_weights).name if resolved_weights else None,
             "pretrained": use_pretrained,
             "weights_sha256": expected_sha256,
+            "weight_adaptation": global_model.weight_adaptation,
             "parameter_count": global_model.parameter_count(),
             "tensor_count": len(initial_params),
             "initial_model_hash": initial_hash,
@@ -467,14 +534,39 @@ def main(argv: list[str] | None = None) -> None:
         },
         "dataset": {
             "name": "VisDrone",
-            "partitions_dir": str(partitions_base),
+            "source": source_provenance,
+            "manifest_sha256": compute_file_sha256(manifest_path),
+            "splits": split_provenance,
             "seed": args.seed,
             "num_clients": args.num_clients,
             "samples_per_client": args.samples_per_client,
             "held_out_val_samples": args.val_samples,
             "train_val_disjoint_verified": True,
+            "test_partition_present": False,
+            "test_partition_used": False,
         },
         "training_config": base_training_cfg.to_dict(),
+        "centralized_training_config": centralized_training_config if centralized_baseline else None,
+        "client_training_configs": client_training_configs,
+        "dataset_limits": {
+            "train_samples_per_client": args.samples_per_client,
+            "centralized_train_samples": args.num_clients * args.samples_per_client,
+            "validation_samples": args.val_samples,
+        },
+        "seeds": {
+            "dataset": args.seed,
+            "global_model": args.seed,
+            "centralized_model": args.seed,
+            "client_models": {
+                cid: args.seed + idx for idx, cid in enumerate(client_ids)
+            },
+        },
+        "validation_protocol": {
+            "split": "global_val",
+            "same_held_out_split_for_all_baselines": True,
+            "images_evaluated": initial_eval["images_evaluated"],
+            "split_sha256": split_provenance["global_val"]["combined_sha256"],
+        },
         "rounds_executed": args.rounds,
         "clients": client_ids,
         "initial_baseline": initial_eval,

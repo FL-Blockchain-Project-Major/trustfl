@@ -39,6 +39,11 @@ KNOWN_WEIGHT_SHA256: dict[str, str] = {
     "yolov8n.pt": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
 }
 
+_TARGET_TO_COCO_CLASS_ALIAS = {
+    "pedestrian": "person",
+    "motor": "motorcycle",
+}
+
 # Process-local cache of base Ultralytics model YAML dicts to avoid
 # constructing a throwaway DetectionModel on every YOLODetector init.
 _BASE_YAML_CACHE: dict[str, dict[str, Any]] = {}
@@ -141,6 +146,7 @@ class YOLODetector:
 
         _seed_everything(seed)
         self._temp_cfg_dir: tempfile.TemporaryDirectory[str] | None = None
+        self.weight_adaptation: dict[str, Any] | None = None
         self.model = self._load_yolo_model()
         self._init_param_spec()
 
@@ -169,22 +175,191 @@ class YOLODetector:
 
     def _adapt_loaded_weights(self, loaded_yolo: YOLO, source: Path | str) -> YOLO:
         """
-        Keep exact-class checkpoints intact and transfer compatible backbone/neck
-        weights when loading a checkpoint trained with a different class count (e.g. COCO nc=80).
+        Transfer compatible tensors and semantically matching detection classes.
         """
-        model_yaml = getattr(loaded_yolo.model, "yaml", None) or {}
-        names = getattr(loaded_yolo.model, "names", None) or {}
-        loaded_nc = model_yaml.get("nc") if isinstance(model_yaml, dict) else None
-        if loaded_nc is None and names:
-            loaded_nc = len(names)
+        source_detects = [
+            (name, module)
+            for name, module in loaded_yolo.model.named_modules()
+            if module.__class__.__name__ == "Detect"
+        ]
+        if len(source_detects) != 1:
+            raise ValueError(
+                f"Incompatible YOLO architecture in checkpoint '{source}': "
+                "expected exactly one Detect module"
+            )
 
-        if loaded_nc == self.num_classes:
-            loaded_yolo.model.names = dict(enumerate(self.class_names))
-            return loaded_yolo
-
+        source_detect_path, source_detect = source_detects[0]
         adapted = self._build_custom_yaml_yolo()
-        adapted.load(str(source))
+        target_detects = [
+            (name, module)
+            for name, module in adapted.model.named_modules()
+            if module.__class__.__name__ == "Detect"
+        ]
+        if len(target_detects) != 1:
+            raise ValueError(
+                f"Incompatible YOLO architecture in checkpoint '{source}': "
+                "expected exactly one target Detect module"
+            )
+        target_detect_path, target_detect = target_detects[0]
+        if (
+            source_detect.nl != target_detect.nl
+            or source_detect.reg_max != target_detect.reg_max
+            or len(source_detect.cv3) != len(target_detect.cv3)
+        ):
+            raise ValueError(
+                f"Incompatible YOLO detection head in checkpoint '{source}'"
+            )
+
+        source_state = loaded_yolo.model.state_dict()
+        target_state = adapted.model.state_dict()
+
+        def class_output_keys(
+            detect_path: str, detect: Any, state: dict[str, torch.Tensor]
+        ) -> set[str]:
+            keys: set[str] = set()
+            for level, branch in enumerate(detect.cv3):
+                final_layer = branch[-1]
+                suffix = ".conv" if hasattr(final_layer, "conv") else ""
+                prefix = f"{detect_path}.cv3.{level}.{len(branch) - 1}{suffix}"
+                weight_key = f"{prefix}.weight"
+                bias_key = f"{prefix}.bias"
+                if weight_key not in state or bias_key not in state:
+                    raise ValueError(
+                        f"Incompatible YOLO class head in checkpoint '{source}'"
+                    )
+                keys.update((weight_key, bias_key))
+            return keys
+
+        source_class_keys = class_output_keys(source_detect_path, source_detect, source_state)
+        target_class_keys = class_output_keys(target_detect_path, target_detect, target_state)
+
+        source_head_keys = {
+            key for key in source_state if key.startswith(f"{source_detect_path}.cv3.")
+        }
+        target_head_keys = {
+            key for key in target_state if key.startswith(f"{target_detect_path}.cv3.")
+        }
+        source_hidden_keys = source_head_keys - source_class_keys
+        target_hidden_keys = target_head_keys - target_class_keys
+        source_shared = set(source_state) - source_head_keys
+        target_shared = set(target_state) - target_head_keys
+        if source_shared != target_shared or any(
+            source_state[key].shape != target_state[key].shape
+            or source_state[key].is_floating_point()
+            != target_state[key].is_floating_point()
+            for key in source_shared
+        ):
+            raise ValueError(
+                f"Incompatible YOLO architecture in checkpoint '{source}': "
+                "non-class tensors do not match the requested model"
+            )
+        if source_hidden_keys != target_hidden_keys or any(
+            source_state[key].ndim != target_state[key].ndim
+            or any(
+                source_size < target_size
+                for source_size, target_size in zip(
+                    source_state[key].shape, target_state[key].shape, strict=True
+                )
+            )
+            or source_state[key].is_floating_point()
+            != target_state[key].is_floating_point()
+            for key in source_hidden_keys
+        ):
+            raise ValueError(
+                f"Incompatible YOLO class-head architecture in checkpoint '{source}'"
+            )
+
+        source_names = getattr(loaded_yolo.model, "names", None) or {}
+        if isinstance(source_names, dict):
+            source_name_to_index = {
+                str(name).strip().casefold(): int(index) for index, name in source_names.items()
+            }
+        else:
+            source_name_to_index = {
+                str(name).strip().casefold(): index for index, name in enumerate(source_names)
+            }
+
+        target_to_source: dict[int, int] = {}
+        for target_index, target_name in enumerate(self.class_names):
+            normalized_name = target_name.strip().casefold()
+            source_name = _TARGET_TO_COCO_CLASS_ALIAS.get(normalized_name, normalized_name)
+            if (
+                source_name in source_name_to_index
+                and source_name_to_index[source_name] < source_detect.nc
+            ):
+                target_to_source[target_index] = source_name_to_index[source_name]
+
+        adapted_state = dict(target_state)
+        for key in source_shared:
+            adapted_state[key] = source_state[key].to(
+                device=target_state[key].device, dtype=target_state[key].dtype
+            )
+        for key in source_hidden_keys:
+            tensor = source_state[key]
+            for dimension, target_size in enumerate(target_state[key].shape):
+                if tensor.shape[dimension] != target_size:
+                    tensor = tensor.narrow(dimension, 0, target_size)
+            adapted_state[key] = tensor.to(
+                device=target_state[key].device, dtype=target_state[key].dtype
+            )
+
+        for source_key, target_key in zip(
+            sorted(source_class_keys), sorted(target_class_keys), strict=True
+        ):
+            source_tensor = source_state[source_key]
+            target_tensor = target_state[target_key].clone()
+            if (
+                source_tensor.ndim != target_tensor.ndim
+                or source_tensor.shape[0] != source_detect.nc
+                or target_tensor.shape[0] != self.num_classes
+                or any(
+                    source_size < target_size
+                    for source_size, target_size in zip(
+                        source_tensor.shape[1:], target_tensor.shape[1:], strict=True
+                    )
+                )
+            ):
+                raise ValueError(
+                    f"Incompatible YOLO class-head tensor '{source_key}' in checkpoint '{source}'"
+                )
+            for target_index, source_index in target_to_source.items():
+                if source_index >= source_tensor.shape[0] or target_index >= target_tensor.shape[0]:
+                    raise ValueError(
+                        f"Class index is outside the YOLO output tensor for '{source_key}'"
+                    )
+                row = source_tensor[source_index]
+                for dimension, target_size in enumerate(target_tensor.shape[1:]):
+                    if row.shape[dimension] != target_size:
+                        row = row.narrow(dimension, 0, target_size)
+                target_tensor[target_index] = row.to(
+                    device=target_tensor.device, dtype=target_tensor.dtype
+                )
+            adapted_state[target_key] = target_tensor
+
+        adapted.model.load_state_dict(adapted_state, strict=True)
         adapted.model.names = dict(enumerate(self.class_names))
+
+        source_class_names = {
+            index: name for name, index in source_name_to_index.items()
+        }
+        self.weight_adaptation = {
+            "source_class_count": source_detect.nc,
+            "class_mapping": {
+                self.class_names[target_index]: source_class_names.get(source_index, str(source_index))
+                for target_index, source_index in target_to_source.items()
+            },
+            "unmapped_target_classes": [
+                name
+                for index, name in enumerate(self.class_names)
+                if index not in target_to_source
+            ],
+            "compatible_tensors_transferred": len(source_shared),
+            "class_head_hidden_tensors_transferred": len(source_hidden_keys),
+            "class_head_output_tensors_transferred": (
+                len(target_to_source) * len(target_detect.cv3) * 2
+            ),
+            "mapped_class_count": len(target_to_source),
+        }
         return adapted
 
     def _load_yolo_model(self) -> YOLO:
@@ -391,11 +566,12 @@ class YOLODetector:
         images_dir: Path | str,
         annotations_dir: Path | str,
         config: TrainingConfig,
-        max_samples: int | None = 20,
+        max_samples: int | None = None,
         client_index: int = 0,
         num_clients: int = 1,
         val_images_dir: Path | str | None = None,
         val_annotations_dir: Path | str | None = None,
+        val_max_samples: int | None = None,
     ) -> dict[str, Any]:
         """
         Executes real local Ultralytics YOLO training on the client's dataset partition.
@@ -428,7 +604,7 @@ class YOLODetector:
                 v_ann_dir = Path(val_annotations_dir)
                 if v_img_dir.is_dir() and v_ann_dir.is_dir():
                     selected_val = self._select_partition_images(
-                        v_img_dir, max_samples, client_index, num_clients
+                        v_img_dir, val_max_samples, client_index, num_clients
                     )
                     if selected_val:
                         val_count, _ = self._convert_partition_to_yolo(
@@ -550,7 +726,7 @@ class YOLODetector:
         self,
         images_dir: Path | str,
         annotations_dir: Path | str,
-        max_samples: int | None = 15,
+        max_samples: int | None = None,
         client_index: int = 0,
         num_clients: int = 1,
         image_size: int = 320,
@@ -637,20 +813,37 @@ class YOLODetector:
             val_loss = round(sum(val_loss_parts), 6) if val_loss_parts else None
 
             per_class_map50: dict[str, float] = {}
+            per_class_ap50_95: dict[str, float] = {}
             if box_metrics is not None:
                 ap50_arr = getattr(box_metrics, "ap50", None)
+                ap_arr = getattr(box_metrics, "ap", None)
                 ap_cls_idx = getattr(box_metrics, "ap_class_index", None)
                 if ap50_arr is not None and ap_cls_idx is not None:
-                    for cls_idx_raw, ap50_raw in zip(ap_cls_idx, ap50_arr, strict=False):
+                    for ap_pos, (cls_idx_raw, ap50_raw) in enumerate(
+                        zip(ap_cls_idx, ap50_arr, strict=False)
+                    ):
                         cls_idx = int(cls_idx_raw)
                         ap50_val = _finite_float_or_none(ap50_raw)
+                        cls_name = (
+                            self.class_names[cls_idx]
+                            if 0 <= cls_idx < len(self.class_names)
+                            else f"class_{cls_idx}"
+                        )
                         if ap50_val is not None:
-                            cls_name = (
-                                self.class_names[cls_idx]
-                                if 0 <= cls_idx < len(self.class_names)
-                                else f"class_{cls_idx}"
-                            )
                             per_class_map50[cls_name] = round(ap50_val, 6)
+                        if ap_arr is not None and ap_pos < len(ap_arr):
+                            class_aps = [
+                                value
+                                for value in (
+                                    _finite_float_or_none(ap_value)
+                                    for ap_value in np.asarray(ap_arr[ap_pos]).reshape(-1)
+                                )
+                                if value is not None
+                            ]
+                            if class_aps:
+                                per_class_ap50_95[cls_name] = round(
+                                    sum(class_aps) / len(class_aps), 6
+                                )
 
             return {
                 "loss": val_loss,
@@ -660,6 +853,8 @@ class YOLODetector:
                 "precision": precision,
                 "recall": recall,
                 "per_class_map50": per_class_map50,
+                "per_class_ap50": per_class_map50,
+                "per_class_ap50_95": per_class_ap50_95,
                 "boxes_evaluated": total_boxes,
                 "images_evaluated": val_count,
                 "model_sha256": self.parameter_hash(),

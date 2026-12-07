@@ -9,9 +9,11 @@ from __future__ import annotations
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+import torch
 from PIL import Image
-from trustfl_core.flower_app import ClientApp
+from trustfl_core.flower_app import ClientApp, EvaluateIns, FitIns
 from trustfl_ml.config import ClientNodeConfig, DatasetConfig, TrainingConfig
 from trustfl_ml.dataset import VisDroneParser
 from trustfl_ml.yolo_wrapper import (
@@ -150,6 +152,243 @@ class TestYOLOPhase2Pipeline(unittest.TestCase):
                     weights_sha256=compute_file_sha256(bad_pt),
                 )
 
+    def test_coco_class_head_mapping_and_unmapped_classes(self) -> None:
+        class_names = [
+            "pedestrian",
+            "people",
+            "bicycle",
+            "car",
+            "van",
+            "truck",
+            "tricycle",
+            "awning-tricycle",
+            "bus",
+            "motor",
+        ]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            source = YOLO("yolov8n.yaml")
+            source_detect = next(
+                module
+                for module in source.model.modules()
+                if module.__class__.__name__ == "Detect"
+            )
+            source.model.names = {
+                index: f"coco_class_{index}" for index in range(source_detect.nc)
+            }
+            source.model.names.update(
+                {
+                    0: "person",
+                    1: "bicycle",
+                    2: "car",
+                    3: "motorcycle",
+                    5: "bus",
+                    7: "truck",
+                }
+            )
+            for class_index, branch in enumerate(source_detect.cv3):
+                with torch.no_grad():
+                    branch[-1].weight.fill_(float(class_index + 1))
+                    branch[-1].bias.copy_(
+                        torch.arange(source_detect.nc, dtype=branch[-1].bias.dtype)
+                    )
+
+            checkpoint = root / "coco-shaped.pt"
+            source.save(str(checkpoint))
+            loaded_source = YOLO(str(checkpoint))
+
+            adapted = YOLODetector(
+                model_name="yolov8n",
+                num_classes=10,
+                seed=42,
+                device="cpu",
+                weights_path=checkpoint,
+                weights_sha256=compute_file_sha256(checkpoint),
+                class_names=class_names,
+            )
+            adapted_detect = next(
+                module
+                for module in adapted.model.model.modules()
+                if module.__class__.__name__ == "Detect"
+            )
+
+            # VisDrone pedestrian/person and motor/motorcycle are explicit aliases;
+            # the other transferred categories have exact COCO-name matches.
+            mapped_classes = {0: 0, 2: 1, 3: 2, 5: 7, 8: 5, 9: 3}
+            for level in range(adapted_detect.nl):
+                for target_index, source_index in mapped_classes.items():
+                    torch.testing.assert_close(
+                        adapted_detect.cv3[level][-1].weight[target_index],
+                        torch.full_like(
+                            adapted_detect.cv3[level][-1].weight[target_index],
+                            float(level + 1),
+                        ),
+                    )
+                    self.assertEqual(
+                        adapted_detect.cv3[level][-1].bias[target_index].item(),
+                        float(source_index),
+                    )
+                for class_index in (1, 4, 6, 7):
+                    self.assertFalse(
+                        any(
+                            torch.equal(
+                                adapted_detect.cv3[level][-1].weight[class_index],
+                                torch.full_like(
+                                    adapted_detect.cv3[level][-1].weight[class_index],
+                                    float(source_level + 1),
+                                ),
+                            )
+                            for source_level in range(adapted_detect.nl)
+                        )
+                    )
+
+            source_state = loaded_source.model.state_dict()
+            adapted_state = adapted.model.model.state_dict()
+            torch.testing.assert_close(
+                adapted_state["model.0.conv.weight"], source_state["model.0.conv.weight"]
+            )
+            neck_key = next(key for key in source_state if key.startswith("model.21."))
+            torch.testing.assert_close(adapted_state[neck_key], source_state[neck_key])
+            class_hidden_key = "model.22.cv3.0.0.conv.weight"
+            torch.testing.assert_close(
+                adapted_state[class_hidden_key],
+                source_state[class_hidden_key][: adapted_state[class_hidden_key].shape[0]],
+            )
+            self.assertEqual(
+                adapted.weight_adaptation["class_mapping"],
+                {
+                    "pedestrian": "person",
+                    "bicycle": "bicycle",
+                    "car": "car",
+                    "truck": "truck",
+                    "bus": "bus",
+                    "motor": "motorcycle",
+                },
+            )
+            self.assertEqual(
+                adapted.weight_adaptation["unmapped_target_classes"],
+                ["people", "van", "tricycle", "awning-tricycle"],
+            )
+            self.assertEqual(adapted.weight_adaptation["mapped_class_count"], 6)
+            self.assertGreater(
+                adapted.weight_adaptation["class_head_output_tensors_transferred"], 0
+            )
+
+    def test_incompatible_pretrained_architecture_is_rejected(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            checkpoint = Path(tmp) / "yolov8s.pt"
+            YOLO("yolov8s.yaml").save(str(checkpoint))
+            with self.assertRaisesRegex(ValueError, "Incompatible YOLO architecture"):
+                YOLODetector(
+                    model_name="yolov8n",
+                    num_classes=10,
+                    seed=42,
+                    device="cpu",
+                    weights_path=checkpoint,
+                    weights_sha256=compute_file_sha256(checkpoint),
+                )
+
+    def test_client_evaluate_uses_full_or_explicitly_limited_validation_partition(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            images_dir, annotations_dir = _write_synthetic_visdrone_dataset(
+                root / "validation", num_images=21
+            )
+            for sample_limit, expected_count in ((None, 21), (5, 5)):
+                config = ClientNodeConfig(
+                    client_id="client_0",
+                    federation_id="test_fed",
+                    dataset_config=DatasetConfig(
+                        images_dir=str(images_dir),
+                        annotations_dir=str(annotations_dir),
+                        val_images_dir=str(images_dir),
+                        val_annotations_dir=str(annotations_dir),
+                        max_samples=2,
+                        val_max_samples=sample_limit,
+                    ),
+                    training_config=TrainingConfig(image_size=64, batch_size=2),
+                )
+                with patch("apps.client.yolo_client.YOLODetector") as detector_factory:
+                    client = TrustFLYOLOClient(config)
+                    detector = detector_factory.return_value
+
+                    def evaluate_partition(**kwargs: object) -> dict[str, object]:
+                        selected = YOLODetector._select_partition_images(
+                            Path(str(kwargs["images_dir"])),
+                            kwargs["max_samples"],  # type: ignore[arg-type]
+                            0,
+                            1,
+                        )
+                        return {
+                            "loss": None,
+                            "map50": 0.1,
+                            "map50_95": 0.05,
+                            "precision": 0.2,
+                            "recall": 0.3,
+                            "boxes_evaluated": len(selected) * 2,
+                            "images_evaluated": len(selected),
+                        }
+
+                    detector.evaluate_on_dataset.side_effect = evaluate_partition
+                    result = client.evaluate(EvaluateIns(parameters=[], config={}))
+
+                    self.assertEqual(result.num_examples, expected_count)
+                    self.assertEqual(result.metrics["images_evaluated"], expected_count)
+                    self.assertEqual(
+                        detector.evaluate_on_dataset.call_args.kwargs["max_samples"],
+                        sample_limit,
+                    )
+
+    def test_client_fit_applies_separate_training_and_validation_limits(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            images_dir, annotations_dir = _write_synthetic_visdrone_dataset(
+                Path(tmp) / "dataset", num_images=8
+            )
+            config = ClientNodeConfig(
+                client_id="client_0",
+                federation_id="test_fed",
+                dataset_config=DatasetConfig(
+                    images_dir=str(images_dir),
+                    annotations_dir=str(annotations_dir),
+                    val_images_dir=str(images_dir),
+                    val_annotations_dir=str(annotations_dir),
+                    max_samples=3,
+                    val_max_samples=5,
+                ),
+                training_config=TrainingConfig(image_size=64, batch_size=2),
+            )
+            with patch("apps.client.yolo_client.YOLODetector") as detector_factory:
+                client = TrustFLYOLOClient(config)
+                detector = detector_factory.return_value
+                detector.train_on_dataset.return_value = {
+                    "train_loss": 1.0,
+                    "box_loss": 0.4,
+                    "cls_loss": 0.3,
+                    "dfl_loss": 0.3,
+                    "samples_trained": 3,
+                    "total_boxes": 6,
+                }
+                detector.evaluate_on_dataset.return_value = {
+                    "val_loss": None,
+                    "map50": 0.1,
+                    "map50_95": 0.05,
+                    "precision": 0.2,
+                    "recall": 0.3,
+                }
+                detector.get_parameters.return_value = [[1.0]]
+
+                client.fit(FitIns(parameters=[[0.0]], config={}))
+
+                self.assertEqual(
+                    detector.train_on_dataset.call_args.kwargs["max_samples"], 3
+                )
+                self.assertEqual(
+                    detector.train_on_dataset.call_args.kwargs["val_max_samples"], 5
+                )
+                self.assertEqual(
+                    detector.evaluate_on_dataset.call_args.kwargs["max_samples"], 5
+                )
+
     def test_missing_or_empty_dataset_and_bad_parameters_fail_clearly(self) -> None:
         detector = YOLODetector(model_name="yolov8n", num_classes=10, seed=42, device="cpu")
         with tempfile.TemporaryDirectory() as tmp:
@@ -263,6 +502,7 @@ class TestYOLOPhase2Pipeline(unittest.TestCase):
             self.assertIsNotNone(eval_1["map50_95"])
             self.assertEqual(eval_1["model_sha256"], final_h1)
             self.assertIsInstance(eval_1["per_class_map50"], dict)
+            self.assertIsInstance(eval_1["per_class_ap50_95"], dict)
 
 
 if __name__ == "__main__":
