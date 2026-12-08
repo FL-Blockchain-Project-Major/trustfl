@@ -96,6 +96,7 @@ jobs:
       - name: Validate PostgreSQL migrations
         env:
           PYTHONPATH: packages/observability
+          DATABASE_URL: ${{ env.TRUSTFL_TEST_DATABASE_URL }}
         run: alembic -c apps/api/alembic.ini upgrade head
 
       - name: Test
@@ -289,13 +290,13 @@ jobs:
 
           curl -fsSLo /tmp/helm.tar.gz \
             https://get.helm.sh/helm-v3.16.4-linux-amd64.tar.gz
-          echo "fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179  /tmp/kustomize.tar.gz" | sha256sum --check
+          echo "fc307327959aa38ed8f9f7e66d45492bb022a66c3e5da6063958254b9767d179  /tmp/helm.tar.gz" | sha256sum --check
           tar -xzf /tmp/helm.tar.gz -C /tmp linux-amd64/helm
           install /tmp/linux-amd64/helm "$HOME/.local/bin/helm"
 
           curl -fsSLo /tmp/kubeconform.tar.gz \
             https://github.com/yannh/kubeconform/releases/download/v0.6.7/kubeconform-linux-amd64.tar.gz
-          echo "95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73  /tmp/kustomize.tar.gz" | sha256sum --check
+          echo "95f14e87aa28c09d5941f11bd024c1d02fdc0303ccaa23f61cef67bc92619d73  /tmp/kubeconform.tar.gz" | sha256sum --check
           tar -xzf /tmp/kubeconform.tar.gz -C "$HOME/.local/bin" kubeconform
 
           kustomize version
@@ -533,7 +534,7 @@ jobs:
 
                 state="$(docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' "$container_id" 2>/dev/null || true)"
                 case "$state" in
-                  "exited 0") echo "Coordinator completed with exit code 0.; return 0 ;;
+                  "exited 0") echo "Coordinator completed with exit code 0."; return 0 ;;
                   exited*)    echo "Coordinator exited unexpectedly: $state"; return 1 ;;
                 esac
               fi
@@ -553,122 +554,122 @@ jobs:
             transactions="$(http_get_admin "http://localhost:8000/blockchain/transactions?limit=100")" || return 1
 
             python - "$rounds" "$updates" "$transactions" "$mode" <<'PY'
-              import json
-              import os
-              import sys
+          import json
+          import os
+          import sys
 
-              rounds, updates, transactions = map(json.loads, sys.argv[1:4])
-              mode = sys.argv[4] if len(sys.argv) > 4 else "poll"
+          rounds, updates, transactions = map(json.loads, sys.argv[1:4])
+          mode = sys.argv[4] if len(sys.argv) > 4 else "poll"
 
-              rounds_list = rounds.get("data", [])
-              updates_list = updates.get("data", [])
-              txns_list = transactions.get("data", [])
+          rounds_list = rounds.get("data", [])
+          updates_list = updates.get("data", [])
+          txns_list = transactions.get("data", [])
 
-              round_map = {int(r["round_number"]): r for r in rounds_list if "round_number" in r}
-              finalized = {
-                  int(r["round_number"])
-                  for r in rounds_list
-                  if r.get("status") == "FINALIZED"
+          round_map = {int(r["round_number"]): r for r in rounds_list if "round_number" in r}
+          finalized = {
+              int(r["round_number"])
+              for r in rounds_list
+              if r.get("status") == "FINALIZED"
+          }
+          completed = {
+              int(r["round_number"])
+              for r in rounds_list
+              if r.get("status") == "COMPLETED"
+          }
+
+          num_clients = int(os.environ.get("FL_NUM_CLIENTS", "3"))
+          expected_clients = {f"client_{i:03d}" for i in range(1, num_clients + 1)}
+
+          client_updates_per_round = {}
+          for r_num in (1, 2, 3):
+              r_id = f"fed-default_round{r_num}"
+              verified_clients = {
+                  u["client_id"]
+                  for u in updates_list
+                  if u.get("status") in {"VERIFIED", "AGGREGATED"}
+                  and u.get("round_id") == r_id
+                  and "client_id" in u
               }
-              completed = {
-                  int(r["round_number"])
-                  for r in rounds_list
-                  if r.get("status") == "COMPLETED"
-              }
+              client_updates_per_round[r_num] = verified_clients
 
-              num_clients = int(os.environ.get("FL_NUM_CLIENTS", "3"))
-              expected_clients = {f"client_{i:03d}" for i in range(1, num_clients + 1)}
+          confirmed_finalizations = {
+              int(t["entity_id"])
+              for t in txns_list
+              if t.get("status") == "CONFIRMED"
+              and t.get("contract_name") == "TrainingRoundRegistry"
+              and t.get("function_name") == "finalizeRound"
+              and t.get("entity_type") == "round"
+              and str(t.get("entity_id", "")).isdigit()
+          }
 
-              client_updates_per_round = {}
-              for r_num in (1, 2, 3):
-                  r_id = f"fed-default_round{r_num}"
-                  verified_clients = {
-                      u["client_id"]
-                      for u in updates_list
-                      if u.get("status") in {"VERIFIED", "AGGREGATED"}
-                      and u.get("round_id") == r_id
-                      and "client_id" in u
-                  }
-                  client_updates_per_round[r_num] = verified_clients
+          errors = []
 
-              confirmed_finalizations = {
-                  int(t["entity_id"])
-                  for t in txns_list
-                  if t.get("status") == "CONFIRMED"
-                  and t.get("contract_name") == "TrainingRoundRegistry"
-                  and t.get("function_name") == "finalizeRound"
-                  and t.get("entity_type") == "round"
-                  and str(t.get("entity_id", "")).isdigit()
-              }
+          # 1. Round finalization checks
+          missing_rounds = {1, 2, 3} - set(round_map.keys())
+          if missing_rounds:
+              errors.append(f"Missing round records for rounds: {sorted(missing_rounds)}")
 
-              errors = []
+          non_finalized = {1, 2, 3} - finalized
+          if non_finalized:
+              status_details = [
+                  f"Round {rn}: status={round_map[rn].get('status', 'MISSING')}"
+                  for rn in sorted(non_finalized)
+                  if rn in round_map
+              ]
+              errors.append(
+                  f"Expected finalized rounds {{1, 2, 3}}; unfinalized: {sorted(non_finalized)} "
+                  f"({', '.join(status_details)})"
+              )
 
-              # 1. Round finalization checks
-              missing_rounds = {1, 2, 3} - set(round_map.keys())
-              if missing_rounds:
-                  errors.append(f"Missing round records for rounds: {sorted(missing_rounds)}")
-
-              non_finalized = {1, 2, 3} - finalized
-              if non_finalized:
-                  status_details = [
-                      f"Round {rn}: status={round_map[rn].get('status', 'MISSING')}"
-                      for rn in sorted(non_finalized)
-                      if rn in round_map
-                  ]
+          # 2. Client update verification per round
+          for r_num in (1, 2, 3):
+              observed_clients = client_updates_per_round.get(r_num, set())
+              missing = expected_clients - observed_clients
+              if missing:
                   errors.append(
-                      f"Expected finalized rounds {{1, 2, 3}}; unfinalized: {sorted(non_finalized)} "
-                      f"({', '.join(status_details)})"
+                      f"Round {r_num}: missing verified updates from {sorted(missing)}; "
+                      f"observed {sorted(observed_clients)}"
                   )
 
-              # 2. Client update verification per round
-              for r_num in (1, 2, 3):
-                  observed_clients = client_updates_per_round.get(r_num, set())
-                  missing = expected_clients - observed_clients
-                  if missing:
-                      errors.append(
-                          f"Round {r_num}: missing verified updates from {sorted(missing)}; "
-                          f"observed {sorted(observed_clients)}"
-                      )
+          # 3. On-chain finalization transaction confirmation
+          missing_txns = {1, 2, 3} - confirmed_finalizations
+          if missing_txns:
+              errors.append(
+                  f"Missing confirmed finalizeRound blockchain transactions for rounds {sorted(missing_txns)}; "
+                  f"observed {sorted(confirmed_finalizations)}"
+              )
 
-              # 3. On-chain finalization transaction confirmation
-              missing_txns = {1, 2, 3} - confirmed_finalizations
-              if missing_txns:
-                  errors.append(
-                      f"Missing confirmed finalizeRound blockchain transactions for rounds {sorted(missing_txns)}; "
-                      f"observed {sorted(confirmed_finalizations)}"
-                  )
+          # 4. Global model artifact presence
+          for r_num in (1, 2, 3):
+              r_obj = round_map.get(r_num, {})
+              if not r_obj.get("global_model_artifact_id"):
+                  errors.append(f"Round {r_num}: missing global_model_artifact_id on round record")
 
-              # 4. Global model artifact presence
-              for r_num in (1, 2, 3):
-                  r_obj = round_map.get(r_num, {})
-                  if not r_obj.get("global_model_artifact_id"):
-                      errors.append(f"Round {r_num}: missing global_model_artifact_id on round record")
+          if errors:
+              if mode in ("assert", "verbose"):
+                  print("\n" + "=" * 60, file=sys.stderr)
+                  print("[-] E2E LIFECYCLE ACCEPTANCE FAILED:", file=sys.stderr)
+                  for err in errors:
+                      print(f"  * {err}", file=sys.stderr)
+                  print("\n--- Diagnostic Dump ---", file=sys.stderr)
+                  print("Observed Rounds:", file=sys.stderr)
+                  for r in rounds_list:
+                      print(f"  Round {r.get('round_number')}: status={r.get('status')} model_version={r.get('model_version')} artifact_id={r.get('global_model_artifact_id')}", file=sys.stderr)
+                  print("Observed Updates (sample):", file=sys.stderr)
+                  for u in updates_list[:15]:
+                      print(f"  Update {u.get('id')}: round={u.get('round_id')} client={u.get('client_id')} status={u.get('status')}", file=sys.stderr)
+                  if len(updates_list) > 15:
+                      print(f"  ... ({len(updates_list) - 15} more updates)", file=sys.stderr)
+                  print("Observed Blockchain Transactions:", file=sys.stderr)
+                  for t in txns_list:
+                      print(f"  Tx {t.get('tx_hash', '')[:10]}...: fn={t.get('function_name')} entity={t.get('entity_type')} id={t.get('entity_id')} status={t.get('status')}", file=sys.stderr)
+                  print("=" * 60 + "\n", file=sys.stderr)
+              sys.exit(1)
 
-              if errors:
-                  if mode in ("assert", "verbose"):
-                      print("\n" + "=" * 60, file=sys.stderr)
-                      print("[-] E2E LIFECYCLE ACCEPTANCE FAILED:", file=sys.stderr)
-                      for err in errors:
-                          print(f"  * {err}", file=sys.stderr)
-                      print("\n--- Diagnostic Dump ---", file=sys.stderr)
-                      print("Observed Rounds:", file=sys.stderr)
-                      for r in rounds_list:
-                          print(f"  Round {r.get('round_number')}: status={r.get('status')} model_version={r.get('model_version')} artifact_id={r.get('global_model_artifact_id')}", file=sys.stderr)
-                      print("Observed Updates (sample):", file=sys.stderr)
-                      for u in updates_list[:15]:
-                          print(f"  Update {u.get('id')}: round={u.get('round_id')} client={u.get('client_id')} status={u.get('status')}", file=sys.stderr)
-                      if len(updates_list) > 15:
-                          print(f"  ... ({len(updates_list) - 15} more updates)", file=sys.stderr)
-                      print("Observed Blockchain Transactions:", file=sys.stderr)
-                      for t in txns_list:
-                          print(f"  Tx {t.get('tx_hash', '')[:10]}...: fn={t.get('function_name')} entity={t.get('entity_type')} id={t.get('entity_id')} status={t.get('status')}", file=sys.stderr)
-                      print("=" * 60 + "\n", file=sys.stderr)
-                  sys.exit(1)
-
-              print(f"Finalized rounds:        {sorted(finalized)}")
-              print(f"Expected clients:        {sorted(expected_clients)}")
-              print(f"Confirmed finalizations: {sorted(confirmed_finalizations)}")
-              PY
+          print(f"Finalized rounds:        {sorted(finalized)}")
+          print(f"Expected clients:        {sorted(expected_clients)}")
+          print(f"Confirmed finalizations: {sorted(confirmed_finalizations)}")
+          PY
           }
 
           export FL_NUM_CLIENTS=3

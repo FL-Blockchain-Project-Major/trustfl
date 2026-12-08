@@ -3,6 +3,18 @@
 **Date**: 2026-11-27  
 **Target**: Production Security Hardening, Multi-Process TLS + ZKP + Real YOLO Federated Lifecycle, and Recovery Validation
 
+## Phase 3B.1 CI Regression Remediation — 2026-12-08
+
+- **Superseded failing run**: Commit `d156ae9a36cde3ed8c87390936568e932159fb02` failed in GitHub Actions run [48097255733](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/48097255733) due to three CI workflow regressions in `.github/workflows/ci.yml`:
+  1. `Validate PostgreSQL migrations` did not set `DATABASE_URL` to `${{ env.TRUSTFL_TEST_DATABASE_URL }}`.
+  2. `Install pinned Kustomize, Helm, and kubeconform` validated `/tmp/kustomize.tar.gz` instead of `/tmp/helm.tar.gz` and `/tmp/kubeconform.tar.gz`.
+  3. `compose-e2e` had an unclosed quote in `wait_for_coordinator` and indented Python heredoc lines in `check_lifecycle`.
+- **Scope distinction**:
+  - **Automated tests**: Unit, integration, contract, ZKP, frontend, supply-chain, and manifest checks.
+  - **Local-only acceptance**: Single-host multi-process TLS/ZKP/YOLO and local Compose E2E lifecycle.
+  - **Independent-host WAN acceptance**: **NOT EXECUTED** (no separately hosted machines or routed WAN environment provisioned).
+  - **Phase 14 HA/DR acceptance**: **NOT ACCEPTED** until real infrastructure failover and recovery drills pass.
+
 ## Phase 3 Transition Update — 2026-12-07
 
 Phase 2 is complete. GitHub Actions run [47833177658](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/47833177658) completed successfully on `main` at `424a459e3d843e3a9033adf56242abc27094638a`; all seven jobs passed (`python-tests`, `contract-tests`, `supply-chain`, `frontend-tests`, `zk-tests`, `docker-build`, and `compose-e2e`). The Python job reported 314 passed and one opt-in VisDrone acceptance test skipped; genuine VisDrone acceptance passed separately as documented in the Phase 2 report.
@@ -21,7 +33,7 @@ Result: **13 passed in 242.16s**. These tests establish single-host process, TLS
 - **Real multi-machine WAN acceptance remains NOT EXECUTED.** The current environment has Docker and `ip`, but no configured cloud CLI (`az`, `aws`, `gcloud`), Terraform/OpenTofu, `kubectl`, or cloud credential environment variables; no active network namespaces were present. This is an environment probe, not proof that a particular provider account or external host does not exist.
 - The user selected local-only validation; no real WAN target is provisioned for this continuation. Tier 3 results must remain unclaimed unless the scope changes and independent edge/control-plane hosts and supporting services are provided.
 - `docker compose -f docker-compose.yml config --quiet` passed. `docker compose -f docker-compose.published.yml config --quiet` also passed with disposable CI-style placeholder values; neither command printed resolved configuration or secrets.
-- The public release list is empty. No root `LICENSE`/`LICENCE` file is tracked in this checkout; licensing remains unresolved. GitHub branch-protection settings could not be verified because the local GitHub CLI is unauthenticated.
+- The root `LICENSE` file is tracked in this checkout. GitHub branch-protection settings could not be verified because the local GitHub CLI is unauthenticated.
 - The supply-chain job passed, including repository/Helm Trivy scans and the Gitleaks history scan. The tracked ZKP `.wasm`/`.zkey` runtime artifacts are explicitly allowlisted in `.gitignore`; no model checkpoint files were found in the tracked-suffix check.
 
 ## Phase 3B Portability Remediation — Earlier Baseline
