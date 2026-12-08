@@ -4,7 +4,7 @@ import uuid
 
 import pytest
 
-from apps.api.api.db.models import Base, Update, UpdateStatus
+from apps.api.api.db.models import Base, Round, Update, UpdateStatus
 from apps.api.api.db.session import SessionLocal, engine
 from apps.coordinator.persistence import CoordinatorPersistence
 
@@ -13,6 +13,9 @@ from apps.coordinator.persistence import CoordinatorPersistence
 def setup_db():
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
+    persistence = CoordinatorPersistence()
+    # Ensure parent Federation record exists
+    persistence.ensure_federation(min_clients=2, max_rounds=10)
     yield
     Base.metadata.drop_all(bind=engine)
 
@@ -24,6 +27,14 @@ def test_coordinator_persistence_record_aggregation():
     round_id = f"{persistence.federation_id}_round1"
 
     with SessionLocal() as db:
+        # Ensure parent Round record exists before creating Update
+        rnd = Round(
+            id=round_id,
+            federation_id=persistence.federation_id,
+            round_number=1,
+        )
+        db.add(rnd)
+
         # Create a submitted / verified update
         upd = Update(
             id=update_id,
