@@ -5,15 +5,18 @@
 
 ## Phase 3B.1 CI Regression Remediation — 2026-12-08
 
-- **Superseded failing run**: Commit `d156ae9a36cde3ed8c87390936568e932159fb02` failed in GitHub Actions run [48097255733](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/48097255733) due to three CI workflow regressions in `.github/workflows/ci.yml`:
-  1. `Validate PostgreSQL migrations` did not set `DATABASE_URL` to `${{ env.TRUSTFL_TEST_DATABASE_URL }}`.
-  2. `Install pinned Kustomize, Helm, and kubeconform` validated `/tmp/kustomize.tar.gz` instead of `/tmp/helm.tar.gz` and `/tmp/kubeconform.tar.gz`.
-  3. `compose-e2e` had an unclosed quote in `wait_for_coordinator` and indented Python heredoc lines in `check_lifecycle`.
+- **Superseded failing runs**:
+  - Commit `d156ae9a36cde3ed8c87390936568e932159fb02` failed in GitHub Actions run [48097255733](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/48097255733) due to PostgreSQL migration `DATABASE_URL` scoping, Kustomize/Helm/kubeconform checksum paths, and Compose E2E `wait_for_coordinator`/`check_lifecycle` syntax.
+  - Commit `00a2512546a53cc78021ab8f5b260c9c14a3ddae` passed 7/8 jobs in GitHub Actions run [48101376256](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/48101376256) (`python-tests`: 359 passed, 1 skipped), with `compose-e2e` failing only on `read_tx_code` missing `-o /dev/null` in `.github/workflows/ci.yml`.
 - **Scope distinction**:
-  - **Automated tests**: Unit, integration, contract, ZKP, frontend, supply-chain, and manifest checks.
-  - **Local-only acceptance**: Single-host multi-process TLS/ZKP/YOLO and local Compose E2E lifecycle.
+  - **Single-host acceptance**: Local unit, integration, contract, ZKP, frontend, supply-chain, and manifest checks.
+  - **Multi-process/container acceptance**: Single-host multi-process TLS/ZKP/YOLO and local Compose E2E lifecycle (3 clients, 3 rounds, ZKP, IPFS, Hardhat, Dashboard).
   - **Independent-host WAN acceptance**: **NOT EXECUTED** (no separately hosted machines or routed WAN environment provisioned).
   - **Phase 14 HA/DR acceptance**: **NOT ACCEPTED** until real infrastructure failover and recovery drills pass.
+- **Remaining governance & readiness blockers**:
+  - `main` branch protection and required status checks not yet configured.
+  - Review/merge policy not yet established.
+  - Signed release and immutable image provenance not yet established.
 
 ## Phase 3 Transition Update — 2026-12-07
 

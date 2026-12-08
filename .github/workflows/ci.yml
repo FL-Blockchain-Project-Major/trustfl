@@ -782,7 +782,7 @@ jobs:
           echo "Verifying least-privilege authorization gates..."
           http_get_admin "http://localhost:8000/blockchain/transactions?limit=10" >/dev/null
 
-          read_tx_code="$(curl --silent --show-error --location -w '%{http_code}' \
+          read_tx_code="$(curl --silent --show-error --location -o /dev/null -w '%{http_code}' \
             -H "Authorization: Bearer ${API_READ_KEY}" \
             http://localhost:8000/blockchain/transactions?limit=100)"
           [[ "$read_tx_code" == "403" ]] || { echo "Expected 403 for read key on /blockchain/transactions, got $read_tx_code"; exit 1; }
