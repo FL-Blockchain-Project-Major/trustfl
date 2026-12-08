@@ -37,3 +37,11 @@
 13. **Dependency disclosure delay**: Scanners only detect advisories already
    published by their data sources; SBOMs improve response but do not prove
    absence of undisclosed vulnerabilities.
+
+Production request and registration nonce hashes are persisted in PostgreSQL
+for their short acceptance window. They are inserted atomically while the
+client and federation rows are locked, so replay rejection survives coordinator
+restarts and authentication serializes with lifecycle or federation-state
+changes. The `authorization_nonces` migration must be applied before deploying
+the updated coordinator. Authentication fails closed if the database or
+persistent nonce store is unavailable.

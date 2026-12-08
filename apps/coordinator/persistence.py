@@ -2,14 +2,15 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
 import socket
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
@@ -22,6 +23,9 @@ class ClientAuthorizationState:
     public_key_b64: str
     lifecycle: str
     active: bool
+    consume_nonce: Callable[[str, datetime], bool] | None = field(
+        default=None, repr=False, compare=False
+    )
 
 
 class CoordinatorPersistence:
@@ -34,6 +38,7 @@ class CoordinatorPersistence:
 
     def __init__(self) -> None:
         from apps.api.api.db.models import (
+            AuthorizationNonce,
             BlockchainOutbox,
             Client,
             ClientLifecycleStatus,
@@ -60,6 +65,7 @@ class CoordinatorPersistence:
         self.BlockchainOutbox = BlockchainOutbox
         self.ClientLifecycleStatus = ClientLifecycleStatus
         self.CoordinatorLease = CoordinatorLease
+        self.AuthorizationNonce = AuthorizationNonce
         self.federation_id = os.getenv("FL_FEDERATION_ID", "fed-default")
         self.holder_id = os.getenv(
             "COORDINATOR_INSTANCE_ID", f"{socket.gethostname()}-{uuid.uuid4().hex}"
@@ -73,15 +79,17 @@ class CoordinatorPersistence:
         """Hold a shared database row lock while a client request is authenticated."""
         with self._session() as db:
             with db.begin():
-                client = (
-                    db.query(self.Client)
+                result = (
+                    db.query(self.Client, self.Federation)
+                    .join(self.Federation, self.Federation.id == self.Client.federation_id)
                     .filter(
                         self.Client.id == client_id,
                         self.Client.federation_id == self.federation_id,
                     )
-                    .with_for_update(read=True)
+                    .with_for_update(read=True, of=(self.Client, self.Federation))
                     .one_or_none()
                 )
+                client, federation = result if result is not None else (None, None)
                 now = datetime.now(UTC)
                 expires_at = client.key_expires_at if client is not None else None
                 if expires_at is not None and expires_at.tzinfo is None:
@@ -91,17 +99,46 @@ class CoordinatorPersistence:
                     and client.is_active
                     and client.lifecycle_status == self.ClientLifecycleStatus.ACTIVE
                     and (expires_at is None or expires_at > now)
-                    and client.federation.status == self.FederationStatus.ACTIVE
+                    and federation.status == self.FederationStatus.ACTIVE
                 )
                 yield (
                     ClientAuthorizationState(
                         public_key_b64=client.public_key_b64,
                         lifecycle=client.lifecycle_status.value,
                         active=active,
+                        consume_nonce=lambda nonce, expiration: self._consume_nonce(
+                            db, client_id, nonce, expiration
+                        ),
                     )
                     if client is not None
                     else None
                 )
+
+    def _consume_nonce(
+        self,
+        db,
+        client_id: str,
+        nonce: str,
+        expires_at: datetime,
+    ) -> bool:
+        now = datetime.now(UTC)
+        db.query(self.AuthorizationNonce).filter(
+            self.AuthorizationNonce.expires_at <= now
+        ).delete(synchronize_session=False)
+        nonce_hash = hashlib.sha256(nonce.encode("utf-8")).hexdigest()
+        try:
+            with db.begin_nested():
+                db.add(
+                    self.AuthorizationNonce(
+                        client_id=client_id,
+                        nonce_hash=nonce_hash,
+                        expires_at=expires_at,
+                    )
+                )
+                db.flush()
+            return True
+        except IntegrityError:
+            return False
 
     def acquire_lease(self, ttl_seconds: int = 30) -> bool:
         """Acquire or renew the federation lease; increment fencing on takeover."""
@@ -160,7 +197,13 @@ class CoordinatorPersistence:
 
     def register_client(self, client_id: str, public_key: str, capabilities: dict) -> None:
         with self._session() as db:
-            row = db.get(self.Client, client_id)
+            row = (
+                db.query(self.Client, self.Federation)
+                .join(self.Federation, self.Federation.id == self.Client.federation_id)
+                .filter(self.Client.id == client_id)
+                .with_for_update(of=(self.Client, self.Federation))
+                .one_or_none()
+            )
             if row is None:
                 if os.getenv("ENVIRONMENT", "development").lower() == "production":
                     raise PermissionError(
@@ -172,21 +215,54 @@ class CoordinatorPersistence:
                     public_key_b64=public_key,
                 )
                 db.add(row)
-            elif row.public_key_b64 and row.public_key_b64 != public_key:
-                raise ValueError(f"public key substitution rejected for client {client_id}")
-            elif row.lifecycle_status != self.ClientLifecycleStatus.ACTIVE:
-                raise PermissionError(f"client {client_id} is not actively enrolled")
-            row.is_active = True
+            else:
+                row, federation = row
+                if row.public_key_b64 and row.public_key_b64 != public_key:
+                    raise ValueError(f"public key substitution rejected for client {client_id}")
+                if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                    expires_at = row.key_expires_at
+                    if expires_at is not None and expires_at.tzinfo is None:
+                        expires_at = expires_at.replace(tzinfo=UTC)
+                    if (
+                        row.federation_id != self.federation_id
+                        or not row.is_active
+                        or row.lifecycle_status != self.ClientLifecycleStatus.ACTIVE
+                        or (expires_at is not None and expires_at <= datetime.now(UTC))
+                        or federation.status != self.FederationStatus.ACTIVE
+                    ):
+                        raise PermissionError(
+                            f"client {client_id} is not actively enrolled"
+                        )
             row.last_seen_at = datetime.now(UTC)
             row.capabilities = json.dumps(capabilities, sort_keys=True)
             db.commit()
 
     def heartbeat(self, client_id: str) -> None:
         with self._session() as db:
-            row = db.get(self.Client, client_id)
+            row = (
+                db.query(self.Client, self.Federation)
+                .join(self.Federation, self.Federation.id == self.Client.federation_id)
+                .filter(
+                    self.Client.id == client_id,
+                    self.Client.federation_id == self.federation_id,
+                )
+                .with_for_update(of=(self.Client, self.Federation))
+                .one_or_none()
+            )
             if row is not None:
+                row, federation = row
+                if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                    expires_at = row.key_expires_at
+                    if expires_at is not None and expires_at.tzinfo is None:
+                        expires_at = expires_at.replace(tzinfo=UTC)
+                    if (
+                        not row.is_active
+                        or row.lifecycle_status != self.ClientLifecycleStatus.ACTIVE
+                        or (expires_at is not None and expires_at <= datetime.now(UTC))
+                        or federation.status != self.FederationStatus.ACTIVE
+                    ):
+                        raise PermissionError(f"client {client_id} is not actively enrolled")
                 row.last_seen_at = datetime.now(UTC)
-                row.is_active = True
                 db.commit()
 
     def start_round(self, round_number: int, model_version: str) -> None:

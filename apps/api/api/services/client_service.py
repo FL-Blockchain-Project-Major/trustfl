@@ -6,6 +6,7 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from apps.api.api.db.models import Client, ClientLifecycleStatus
@@ -74,7 +75,27 @@ class ClientService:
             enrollment_id=f"enr_{uuid.uuid4().hex}",
         )
         logger.info("Registering client %s in federation %s", payload.id, payload.federation_id)
-        return self.repo.create(client)
+        try:
+            return self.repo.create(client)
+        except IntegrityError as exc:
+            self.repo.db.rollback()
+            existing = self.repo.get(payload.id)
+            if (
+                existing
+                and existing.federation_id == payload.federation_id
+                and existing.public_key_b64 == payload.public_key_b64
+            ):
+                return existing
+            if self.repo.get_by_public_key(payload.public_key_b64):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "Public key is already enrolled"
+                ) from exc
+            if existing:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"Client '{payload.id}' is already bound to another identity",
+                ) from exc
+            raise
 
     def get_or_404(self, client_id: str) -> Client:
         c = self.repo.get(client_id)
@@ -150,4 +171,12 @@ class ClientService:
         client.is_active = False
         client.lifecycle_status = ClientLifecycleStatus.PENDING
         client.enrolled_at = None
-        return self.repo.save(client)
+        try:
+            return self.repo.save(client)
+        except IntegrityError as exc:
+            self.repo.db.rollback()
+            if self.repo.get_by_public_key(public_key_b64):
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT, "Public key is already enrolled"
+                ) from exc
+            raise

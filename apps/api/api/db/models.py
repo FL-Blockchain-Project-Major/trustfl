@@ -224,3 +224,14 @@ class CoordinatorLease(Base):
     fencing_token = Column(Integer, nullable=False, default=0)
     expires_at = Column(DateTime(timezone=True), nullable=False)
     updated_at = Column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class AuthorizationNonce(Base):
+    """Short-lived replay-protection records shared across coordinator restarts."""
+
+    __tablename__ = "authorization_nonces"
+    client_id = Column(String(64), primary_key=True)
+    nonce_hash = Column(String(64), primary_key=True)
+    expires_at = Column(DateTime(timezone=True), nullable=False)
+    created_at = Column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    __table_args__ = (Index("ix_authorization_nonces_expires_at", "expires_at"),)

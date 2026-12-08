@@ -26,6 +26,7 @@ import os
 import threading
 import time
 from contextlib import ExitStack
+from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
@@ -1207,6 +1208,7 @@ class CoordinatorState:
                         nonce,
                         signature,
                         now,
+                        authorization.consume_nonce,
                     )
             except Exception:
                 logger.exception("Unable to verify current authorization state for client %s", cid)
@@ -1242,6 +1244,7 @@ class CoordinatorState:
         nonce: str,
         signature: str,
         now: float,
+        consume_nonce=None,
     ) -> bool:
         with self.lock:
             info = self.registered_clients.get(cid)
@@ -1251,16 +1254,9 @@ class CoordinatorState:
                 or info.get("pubkey") != public_key_b64
             ):
                 return False
-            expiry = self._request_nonces.get(nonce)
-            if expiry and expiry > now:
-                return False
             if not _verify_public_key_signature(public_key_b64, message, signature):
                 return False
-            self._request_nonces[nonce] = now + 120
-            stale = [value for value, until in self._request_nonces.items() if until <= now]
-            for value in stale:
-                del self._request_nonces[value]
-            return True
+            return self._consume_authentication_nonce(cid, nonce, now, consume_nonce)
 
     def verify_registration_proof(
         self, cid: str, public_key_b64: str, nonce: str, signature: str
@@ -1286,27 +1282,66 @@ class CoordinatorState:
                         self._deactivate_local_identity(cid, "PENDING")
                         return False
                     return self._verify_registration_signature(
-                        public_key_b64, message, nonce, signature, now
+                        cid,
+                        public_key_b64,
+                        message,
+                        nonce,
+                        signature,
+                        now,
+                        authorization.consume_nonce,
                     )
             except Exception:
                 logger.exception("Unable to verify enrollment state for client %s", cid)
                 return False
-        return self._verify_registration_signature(public_key_b64, message, nonce, signature, now)
+        return self._verify_registration_signature(
+            cid, public_key_b64, message, nonce, signature, now
+        )
 
     def _verify_registration_signature(
-        self, public_key_b64: str, message: bytes, nonce: str, signature: str, now: float
+        self,
+        cid: str,
+        public_key_b64: str,
+        message: bytes,
+        nonce: str,
+        signature: str,
+        now: float,
+        consume_nonce=None,
     ) -> bool:
         with self.lock:
-            expiry = self._request_nonces.get(nonce)
-            if expiry and expiry > now:
-                return False
             if not _verify_public_key_signature(public_key_b64, message, signature):
                 return False
-            self._request_nonces[nonce] = now + 120
-            stale = [value for value, until in self._request_nonces.items() if until <= now]
-            for value in stale:
-                del self._request_nonces[value]
-            return True
+            return self._consume_authentication_nonce(cid, nonce, now, consume_nonce)
+
+    def _consume_authentication_nonce(
+        self,
+        cid: str,
+        nonce: str,
+        now: float,
+        consume_nonce=None,
+    ) -> bool:
+        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+            if not callable(consume_nonce):
+                logger.error("Production authorization has no persistent replay store")
+                return False
+            try:
+                return bool(
+                    consume_nonce(
+                        nonce,
+                        datetime.fromtimestamp(now + 120, UTC),
+                    )
+                )
+            except Exception:
+                logger.exception("Unable to persist an authorization nonce for client %s", cid)
+                return False
+
+        expiry = self._request_nonces.get(nonce)
+        if expiry and expiry > now:
+            return False
+        self._request_nonces[nonce] = now + 120
+        stale = [value for value, until in self._request_nonces.items() if until <= now]
+        for value in stale:
+            del self._request_nonces[value]
+        return True
 
     # ------------------------------------------------------------------
     # Monitor (called by background thread — acquires lock internally)

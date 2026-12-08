@@ -94,6 +94,9 @@ testpaths = [
 ]
 python_files = ["test_*.py", "*_test.py"]
 asyncio_mode = "auto"
+markers = [
+    "integration: requires a real external service for integration acceptance",
+]
 
 [tool.hatch.build.targets.wheel]
 packages = ["packages", "apps"]

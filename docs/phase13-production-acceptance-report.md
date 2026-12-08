@@ -299,3 +299,196 @@ does **not** count as passed for this recheck.
 rendering pass, but current-worktree CI, full Compose E2E, live PostgreSQL
 concurrency, and independent-host WAN acceptance are not all verified. Do not
 claim production readiness or proceed to Phase 4.
+
+## Phase 3B.1 Authorization Hardening Continuation — 2026-12-08
+
+This continuation is based on `main` at
+`4b11af9b1274cf1afe20b30533f2d9dd029667a3`. The authorization hardening below
+is uncommitted and has no separate commit SHA. It supersedes the earlier
+statement above that PostgreSQL lifecycle concurrency had not been tested:
+the focused PostgreSQL acceptance tests were run locally and **4 passed**.
+
+### Root causes addressed
+
+- Coordinator request and registration replay nonces were held only in
+  process memory, so a coordinator restart discarded replay history.
+- Authorization and client lifecycle changes could race, while registration
+  or heartbeat persistence could mark a client active without rechecking the
+  authoritative enrollment state.
+- Concurrent API enrollment could expose database uniqueness races as server
+  errors instead of idempotently returning the same identity or rejecting a
+  conflicting key.
+
+### Changes and local verification
+
+- PostgreSQL now stores short-lived hashes of accepted request and registration
+  nonces. The unique key rejects concurrent/restarted replays, and a shared
+  client/federation row lock serializes authorization with lifecycle changes.
+- Coordinator registration and heartbeat no longer reactivate clients and
+  reject stale or unauthorized lifecycle state in production.
+- Concurrent identical API enrollment resolves to one existing identity;
+  conflicting client IDs or public keys return HTTP 409.
+- Added the Alembic migration, PostgreSQL concurrency tests, CI PostgreSQL
+  service/migration validation, and threat-model/runbook notes.
+- `.venv/bin/pytest -q`: **355 passed, 5 skipped** out of 360 collected.
+  Skips: one opt-in real VisDrone test and four tests requiring an explicit
+  PostgreSQL test URL in this invocation. The separate local PostgreSQL
+  acceptance run passed all four database-backed tests.
+- `.venv/bin/pytest -q tests/unit/test_coordinator_authorization_sync.py tests/api/test_api.py`:
+  **10 passed**.
+- Ruff, Python compilation, offline Alembic SQL generation, and
+  `git diff --check` passed. Pylance reported the two changed coordinator
+  signature call sites as compatible.
+
+### CI and outstanding acceptance
+
+The latest available Actions run is
+[47918347826](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/47918347826)
+on the base commit `4b11af9b1274cf1afe20b30533f2d9dd029667a3`. Its eight
+jobs passed: `python-tests`, `contract-tests`, `zk-tests`,
+`deployment-manifests`, `frontend-tests`, `supply-chain`, `docker-build`, and
+`compose-e2e`. It predates the uncommitted authorization/migration/workflow
+changes and is **not** CI validation of those changes. No current-worktree
+Actions run or run URL is available.
+
+- Genuine VisDrone acceptance was not run: `datasets/raw/visdrone` has no
+  dataset contents, and no model checkpoint is present in the repository.
+- Docker daemon access was denied locally, so the current-worktree Compose E2E
+  could not be rerun. The passing `compose-e2e` job above is baseline-only.
+- Independent-host WAN acceptance remains **NOT EXECUTED**. Coordinator
+  signing-key KMS/HSM integration and independent coordinator fencing/failover
+  acceptance also remain outstanding.
+- Branch protection is not configured. Local Trivy/Gitleaks tools were not
+  available; the successful supply-chain job above is baseline-only.
+- The new PostgreSQL migration has not yet been exercised by the current
+  worktree's CI workflow; its CI migration step is unverified until a new
+  Actions run executes it.
+
+**Phase 3B.1 remains INCOMPLETE.** The local Python suite and separate
+PostgreSQL concurrency tests passed, but current-worktree CI, real VisDrone,
+Compose E2E, and independent-host WAN acceptance are not complete. Do not
+claim production readiness or proceed to Phase 4.
+
+## Phase 3B.1 — Real-data and deployment recheck — 2026-12-08
+
+This recheck is based on `main` at
+`4b11af9b1274cf1afe20b30533f2d9dd029667a3`. All remediation changes remain
+uncommitted, so there is no remediation commit SHA. This section supersedes
+the earlier statement above that VisDrone data was absent and that genuine
+acceptance had not run: `datasets/raw/visdrone` resolves to the local
+`VisDrone2019-DET-val` data.
+
+### Genuine VisDrone acceptance
+
+Executed the requested real-data command without replacing its source data:
+
+```bash
+TRUSTFL_RUN_REAL_VISDRONE=1 .venv/bin/pytest tests/integration/distributed/test_visdrone_acceptance.py -v -s
+```
+
+Result: **1 passed in 3853.48s (1:04:13)**, exit code 0, on CPU (no CUDA
+device). The test produced the machine-readable evidence at
+[`docs/phase12-yolo-validation-evidence.json`](./phase12-yolo-validation-evidence.json).
+It records `is_simulated: false`, a verified pretrained checkpoint SHA-256,
+full source and partition hashes, dependency versions, training configuration,
+seeds, validation/test protocols, all per-class AP values, and parameter
+deltas.
+
+The source is a 548-image VisDrone DET validation subset with 38,759 boxes; it
+is not the complete official VisDrone dataset. The manifest SHA-256 is
+`f9af04b5c07bb645693f826e6a6d02d53bf9fbb00b4daf2900d4a599ee51a71d`. Source
+image and annotation hashes are recorded in the evidence JSON. Sequence-level
+splitting assigned 382 images to training (clients: 128, 129, 125), 83 to
+validation, and 83 to test; the three splits contain 31, 22, and 23 sequence
+groups, respectively. Although the requested target was 82 validation and 82
+test images, whole-sequence grouping yielded 83 for each. The clients and
+global evaluators use the actual manifest partition size, and every validation
+evaluation covered all 83 validation images. Validation split SHA-256:
+`56790f0395ef8116b2274dddbd3a0b4522c7b5e5d2f56bdf6b9cd8e2bddca2e5`.
+
+All three validation comparisons below use that identical held-out partition
+(83 images, 5,631 boxes):
+
+| Model | mAP50 | mAP50-95 | Precision | Recall |
+|---|---:|---:|---:|---:|
+| Initial pretrained | 0.035609 | 0.022059 | 0.058512 | 0.113488 |
+| Centralized (18 epochs) | 0.112935 | 0.055097 | 0.312295 | 0.160822 |
+| Federated (6 rounds, final) | 0.078438 | 0.038641 | 0.173381 | 0.103905 |
+
+The separately held-out 83-image test partition was evaluated after all
+training and was not used for training or model selection. Test results
+(mAP50, mAP50-95, precision, recall) were: initial pretrained
+`0.032693, 0.018705, 0.064477, 0.120750`; centralized
+`0.112489, 0.059894, 0.381590, 0.151406`; federated final
+`0.073105, 0.040279, 0.188014, 0.096662`. The test split hash is recorded in
+the evidence JSON and is distinct from the validation split hash.
+
+The pretrained YOLOv8n weight digest is
+`f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36`.
+COCO-to-VisDrone adaptation mapped six compatible classes
+(`bicycle`, `bus`, `car`, `motor`←`motorcycle`, `pedestrian`←`person`,
+`truck`); four target classes (`people`, `van`, `tricycle`,
+`awning-tricycle`) had no source mapping. The evidence reports 313 compatible
+tensors transferred, including 36 class-head hidden and 36 mapped
+class-output tensors. The initial and final model hashes differ; measured
+parameter deltas were L1 `1089.663128` and L2 `5.583796`. Per-class AP50 and
+AP50-95 are retained for all three models in the evidence JSON.
+
+The benchmark ran on a 12th Gen Intel Core i7-1255U (12 logical CPUs), Python
+3.11.16, PyTorch 2.15.0+cpu, torchvision 0.29.2+cpu, and Ultralytics 8.4.219.
+The evidence JSON contains the complete dependency-version and training
+configuration records.
+
+### Local regression and deployment validation
+
+- Full Python suite: **355 passed, 5 skipped**. The skips were the opt-in real
+  VisDrone test and four tests requiring the explicit PostgreSQL test URL;
+  genuine VisDrone acceptance then passed separately as documented above.
+- PostgreSQL authorization concurrency acceptance: **4 passed** against the
+  disposable PostgreSQL service.
+- JavaScript: dashboard **12 passed** and production build succeeded;
+  Solidity contracts **23 passed**; ZKP **8 passed**.
+- Ruff, `scripts/validate_deployment.py`, `scripts/validate_supply_chain.py`,
+  workflow YAML parsing, and `git diff --check` passed.
+- Kustomize 5.6.0 rendered the production overlay; Helm 3.16.4 lint and
+  fixture-value rendering passed; kubeconform 0.6.7 accepted **33 resources
+  (33 valid, 0 invalid, 0 errors)** against Kubernetes 1.31.0. Custom
+  rendered-resource checks passed for both rendered outputs.
+- Trivy 0.77.0 scanned the Helm chart with
+  `deploy/helm/trustfl/ci-values.yaml`; all nine templates had zero
+  CRITICAL/HIGH misconfiguration findings.
+- The CI-equivalent Gitleaks history scan examined 133 commits with no leaks.
+  The local zizmor run reported no findings, but GitHub-API-backed checks were
+  skipped because no API token was available. Python dependency audit found
+  no known vulnerabilities; production npm audits found no HIGH/CRITICAL
+  findings. The ZKP package audit reported 15 LOW-severity advisories, below
+  the configured HIGH failure threshold.
+
+### CI and outstanding acceptance
+
+The latest available Actions run is
+[47918347826](https://github.com/FL-Blockchain-Project-Major/trustfl/actions/runs/47918347826).
+All eight jobs succeeded on base commit
+`4b11af9b1274cf1afe20b30533f2d9dd029667a3`: `python-tests`,
+`contract-tests`, `zk-tests`, `deployment-manifests`, `frontend-tests`,
+`supply-chain`, `docker-build`, and `compose-e2e`. This run predates the
+uncommitted changes documented here and is not CI evidence for the current
+worktree.
+
+- A current-worktree three-client Compose retry was started against an isolated
+  synthetic `/tmp` dataset. The host failed with `100%` filesystem usage and
+  only 1.1 GB free while Docker built the API/client/coordinator images with
+  CUDA-enabled Python requirements. The retry exited 1 before lifecycle
+  services reached acceptance; named project images and temporary E2E data
+  were removed afterward. It is not evidence of a Compose pass or fail in the
+  application itself.
+- Independent-host WAN acceptance remains **NOT EXECUTED**; no independent
+  control-plane and edge hosts have been provisioned.
+- Current-worktree GitHub Actions cannot run until these changes are committed
+  and pushed. No push has been made.
+
+**Phase 3B.1 remains INCOMPLETE.** Genuine local VisDrone acceptance and
+Kubernetes/Helm validation now pass, but current-worktree CI, sufficient
+host capacity for a complete local Docker/Compose run, and
+independent-host WAN acceptance are still required. Do not claim production
+readiness or proceed to Phase 4.

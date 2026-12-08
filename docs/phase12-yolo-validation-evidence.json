@@ -1,6 +1,6 @@
 {
   "phase": "phase2-real-yolo-fl",
-  "generated_at_utc": "2026-12-07T12:35:59.743717+00:00",
+  "generated_at_utc": "2026-12-08T13:20:55.277698+00:00",
   "is_simulated": false,
   "environment": {
     "python": "3.11.16",
@@ -23,7 +23,7 @@
   },
   "model_provenance": {
     "model_name": "yolov8n",
-    "weights_filename": "yolov8n.pt",
+    "weights_filename": null,
     "pretrained": true,
     "weights_sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
     "weight_adaptation": {
@@ -61,7 +61,7 @@
       "usable_images": 548,
       "total_boxes": 38759
     },
-    "manifest_sha256": "e98cb9bc307815a0b34cd508b68354fc735892a2e9de2547cbd7e1bfebc70be4",
+    "manifest_sha256": "f9af04b5c07bb645693f826e6a6d02d53bf9fbb00b4daf2900d4a599ee51a71d",
     "splits": {
       "global_val": {
         "images_sha256": "aed2a18c0c14d808683e949eb8b7eec9aef87fc3a6ef63674ea90afa00760ab0",
@@ -634,7 +634,7 @@
   },
   "training_config": {
     "model_name": "yolov8n",
-    "weights_path": "/home/sayam/.cache/trustfl/yolov8n.pt",
+    "weights_path": null,
     "weights_sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
     "pretrained": true,
     "epochs": 3,
@@ -657,7 +657,7 @@
   },
   "centralized_training_config": {
     "model_name": "yolov8n",
-    "weights_path": "/home/sayam/.cache/trustfl/yolov8n.pt",
+    "weights_path": null,
     "weights_sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
     "pretrained": true,
     "epochs": 18,
@@ -681,7 +681,7 @@
   "client_training_configs": {
     "client_0": {
       "model_name": "yolov8n",
-      "weights_path": "/home/sayam/.cache/trustfl/yolov8n.pt",
+      "weights_path": null,
       "weights_sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
       "pretrained": true,
       "epochs": 3,
@@ -704,7 +704,7 @@
     },
     "client_1": {
       "model_name": "yolov8n",
-      "weights_path": "/home/sayam/.cache/trustfl/yolov8n.pt",
+      "weights_path": null,
       "weights_sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
       "pretrained": true,
       "epochs": 3,
@@ -727,7 +727,7 @@
     },
     "client_2": {
       "model_name": "yolov8n",
-      "weights_path": "/home/sayam/.cache/trustfl/yolov8n.pt",
+      "weights_path": null,
       "weights_sha256": "f59b3d833e2ff32e194b5bb8e08d211dc7c5bdf144b90d2c8412c47ccfc83b36",
       "pretrained": true,
       "epochs": 3,
@@ -1046,7 +1046,7 @@
       "model_sha256": "0d8c438292552e3ee7aaa62edefb65eaa3313d7fee65008998f1ba4aaa96d68b",
       "is_simulated": false
     },
-    "elapsed_seconds": 879.77
+    "elapsed_seconds": 2713.11
   },
   "round_evidence": [
     {
@@ -1123,7 +1123,7 @@
       },
       "parameter_l1_delta_from_init": 596.058391,
       "parameter_l2_delta_from_init": 3.368258,
-      "elapsed_seconds": 240.82
+      "elapsed_seconds": 220.41
     },
     {
       "round": 2,
@@ -1199,7 +1199,7 @@
       },
       "parameter_l1_delta_from_init": 741.217629,
       "parameter_l2_delta_from_init": 4.715499,
-      "elapsed_seconds": 211.66
+      "elapsed_seconds": 212.25
     },
     {
       "round": 3,
@@ -1275,7 +1275,7 @@
       },
       "parameter_l1_delta_from_init": 844.301173,
       "parameter_l2_delta_from_init": 5.126393,
-      "elapsed_seconds": 201.92
+      "elapsed_seconds": 172.07
     },
     {
       "round": 4,
@@ -1351,7 +1351,7 @@
       },
       "parameter_l1_delta_from_init": 928.695253,
       "parameter_l2_delta_from_init": 5.315595,
-      "elapsed_seconds": 194.93
+      "elapsed_seconds": 167.91
     },
     {
       "round": 5,
@@ -1427,7 +1427,7 @@
       },
       "parameter_l1_delta_from_init": 1010.830758,
       "parameter_l2_delta_from_init": 5.465226,
-      "elapsed_seconds": 188.29
+      "elapsed_seconds": 162.31
     },
     {
       "round": 6,
@@ -1503,10 +1503,10 @@
       },
       "parameter_l1_delta_from_init": 1089.663128,
       "parameter_l2_delta_from_init": 5.583796,
-      "elapsed_seconds": 192.62
+      "elapsed_seconds": 162.38
     }
   ],
   "parameter_l1_delta": 1089.663128,
   "parameter_l2_delta": 5.583796,
-  "total_federated_elapsed_seconds": 1239.91
+  "total_federated_elapsed_seconds": 1106.29
 }

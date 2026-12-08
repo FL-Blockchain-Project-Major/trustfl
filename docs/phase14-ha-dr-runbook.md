@@ -9,7 +9,8 @@ production-ready and no PostgreSQL RPO/RTO is claimed.
 |---|---|---|
 | PostgreSQL backup | AES-256-GCM envelope, checksum, and `pg_restore --list` verification | Script/unit validation only |
 | Backup freshness | Metric accepts only a `.verified` marker written after authenticated verification | Unit validation only |
-| Coordinator | Lease renewal aborts monitor work on loss | SQLite/sequential coverage only; concurrent PostgreSQL fencing required |
+| Client authorization | PostgreSQL row locks serialize lifecycle transitions with signed requests; nonce hashes survive restart | Local PostgreSQL concurrency acceptance passed; independent deployment and outage acceptance remain outstanding |
+| Coordinator fencing | Lease renewal aborts monitor work on loss | SQLite/sequential coverage only; concurrent PostgreSQL fencing and failover acceptance required |
 | IPFS | SHA-256 retrieval, CID equality, and minimum-replica policy | Mock HTTP coverage only; independent Kubo nodes required |
 | Blockchain | Durable outbox and RPC fallback | Simulated JSON-RPC only; signed Hardhat transactions required |
 | Redis | Production requires Redis; local fallback is process-local and not globally coordinated | Mock coverage only; multi-process outage/recovery required |
