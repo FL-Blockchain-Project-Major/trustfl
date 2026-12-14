@@ -77,3 +77,7 @@ commitment to client, federation, round, and model-version fields. It does not
 prove honest training, gradient validity, model accuracy, or that model weights
 equal the private scalar. Artifact integrity remains a separate SHA-256 and
 signature control.
+
+## Audit Remediation Status (2026-12-14)
+- **Implemented**: Dashboard session middleware (`apps/dashboard/middleware.ts`), registration proof-of-possession before state mutation, round shape quarantine, coordinator `fencing_token` checks, `ENVIRONMENT` defaulting to `production`, `allow_nan=False` canonical JSON, HSTS/CSP/Permissions-Policy headers, and ZKP verification-key SHA-256 pinning.
+- **Remaining / Human-Gated**: External smart contract audit, multi-party Groth16 trusted-setup ceremony, KMS/HSM provider selection, and multi-host WAN / live Postgres 2-instance acceptance runs (`NOT EXECUTED / NOT ACCEPTED` until run in target infra).

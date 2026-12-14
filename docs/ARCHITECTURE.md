@@ -80,3 +80,8 @@ sequenceDiagram
     Coord->>Storage: Upload New Global Model (CID_N+1)
     Coord->>Chain: Record Round Completion & Audit Trail (CID_N+1, Merkle Root)
 ```
+
+## Implementation Notes (Audit-Verified)
+- **Dashboard transport**: Live views currently use HTTP polling (WebSockets are not implemented).
+- **Merkle commitments**: Domain-separated SHA-256 Merkle roots are computed per aggregated round in `packages/crypto/trustfl_crypto/merkle.py` and `apps/coordinator/network/server.py`.
+- **ZKP verification**: Mandatory in production (`ZKP_VERIFY_COMMAND` required); verification key SHA-256 pinning via `verify_vkey_sha256()`.
