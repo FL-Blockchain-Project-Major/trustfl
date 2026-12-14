@@ -26,6 +26,7 @@ from apps.api.api.routers import (
     rounds,
     updates,
 )
+from apps.coordinator.env_safety import is_production_like
 
 logger = logging.getLogger(__name__)
 
@@ -66,8 +67,6 @@ async def lifespan(app: FastAPI):
         create_all_tables()
     yield
 
-
-from apps.coordinator.env_safety import is_production_like
 
 _IS_PROD = is_production_like()
 
