@@ -26,6 +26,7 @@ from apps.api.api.routers import (
     rounds,
     updates,
 )
+from apps.coordinator.env_safety import is_production_like
 
 logger = logging.getLogger(__name__)
 
@@ -67,12 +68,26 @@ async def lifespan(app: FastAPI):
     yield
 
 
+_IS_PROD = is_production_like()
+
 app = FastAPI(
     title="TrustFL Control Plane API",
     description="API for managing TrustFL federations, rounds, clients, and verification metadata.",
     version="0.1.0",
     lifespan=lifespan,
+    docs_url=None if _IS_PROD else "/docs",
+    redoc_url=None if _IS_PROD else "/redoc",
+    openapi_url=None if _IS_PROD else "/openapi.json",
 )
+
+
+@app.middleware("http")
+async def add_security_headers(request: Request, call_next):
+    response = await call_next(request)
+    response.headers.setdefault("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
+    response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+    response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
+    return response
 
 
 @app.middleware("http")
