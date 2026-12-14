@@ -61,7 +61,9 @@ class UpdateMetadata:
           - no extra whitespace
           - UTF-8 encoding
         """
-        return json.dumps(asdict(self), sort_keys=True, separators=(",", ":")).encode("utf-8")
+        return json.dumps(
+            asdict(self), sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
 
     def canonical_hash(self) -> bytes:
         """SHA-256 of canonical_bytes (32 bytes)."""
