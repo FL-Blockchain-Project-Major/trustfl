@@ -323,6 +323,7 @@ class CoordinatorPersistence:
             "RECOVERY_REQUIRED": {"COLLECTING", "VALIDATING", "FAILED"},
         }
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.Round, f"{self.federation_id}_round{round_number}")
             if row is None or row.status.value not in expected:
                 return False
@@ -348,6 +349,7 @@ class CoordinatorPersistence:
         blockchain_events: list[dict] | None = None,
     ) -> None:
         with self._session() as db:
+            self.assert_fencing_token(db)
             round_id = f"{self.federation_id}_round{round_number}"
             row = db.get(self.Update, update_id)
             if row is not None:
@@ -673,6 +675,7 @@ class CoordinatorPersistence:
     def fail_round(self, round_number: int) -> None:
         """Persist a quorum/aggregation failure without falsely finalizing it."""
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.Round, f"{self.federation_id}_round{round_number}")
             if row is not None:
                 row.status = self.RoundStatus.FAILED
