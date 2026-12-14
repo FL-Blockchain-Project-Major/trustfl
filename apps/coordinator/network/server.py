@@ -403,8 +403,9 @@ class CoordinatorState:
                 )
             except Exception:
                 logger.exception(
-                    "Coordinator state recovery failed; refusing to infer lifecycle state"
+                    "Coordinator state recovery failed; refusing to serve with partial state"
                 )
+                raise
 
     # ------------------------------------------------------------------
     # Helpers
