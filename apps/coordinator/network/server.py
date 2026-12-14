@@ -815,11 +815,12 @@ class CoordinatorState:
                     else None
                 )
                 del artifact_data
-                artifact_hash = (
-                    stored_artifact.sha256_hash
-                    if stored_artifact
-                    else (metadata["artifact_hash"] if metadata else "0x_dummy_hash")
-                )
+                if stored_artifact:
+                    artifact_hash = stored_artifact.sha256_hash
+                elif metadata and metadata.get("artifact_hash"):
+                    artifact_hash = metadata["artifact_hash"]
+                else:
+                    raise RuntimeError("Missing artifact_hash: cannot record update without verified artifact")
                 if (
                     metadata
                     and metadata.get("artifact_hash")
