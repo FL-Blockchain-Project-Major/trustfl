@@ -243,3 +243,17 @@
 - `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
 - `.venv/bin/python scripts/validate_deployment.py`: Passed
 - `.venv/bin/pytest -q` (Session 1-13 unit tests): 36 passed, 0 failed.
+
+## Session 14: O8 Dashboard Security Headers (2026-12-14)
+- **Scope**: `O8` (Dashboard CSP, HSTS, X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy in `next.config.js`)
+- **Branch**: `audit/session-14-o8-dashboard` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O8** (`f06741b7`): Added `headers()` in `apps/dashboard/next.config.js` and `apps/dashboard/__tests__/next-config.test.ts`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (4 suites, 19 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-14 unit tests): 36 passed, 0 failed.
