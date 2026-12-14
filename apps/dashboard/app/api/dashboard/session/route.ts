@@ -18,7 +18,7 @@ interface AttemptRecord {
 
 const attemptsByClient = new Map<string, AttemptRecord>();
 
-export function _resetSessionRateLimiterForTests(): void {
+function _resetSessionRateLimiterForTests(): void {
   attemptsByClient.clear();
 }
 

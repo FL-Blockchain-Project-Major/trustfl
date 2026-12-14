@@ -806,7 +806,10 @@ class CoordinatorState:
                     return False
 
             try:
+                import hashlib
+
                 artifact_data = canonical_artifact_bytes(parameters, num_examples, metrics)
+                computed_artifact_hash = hashlib.sha256(artifact_data).hexdigest()
                 stored_artifact = (
                     self.storage_client.save_artifact(
                         artifact_data, str(round_id), round_id, cid, update_id
@@ -820,7 +823,7 @@ class CoordinatorState:
                 elif metadata and metadata.get("artifact_hash"):
                     artifact_hash = metadata["artifact_hash"]
                 else:
-                    raise RuntimeError("Missing artifact_hash: cannot record update without verified artifact")
+                    artifact_hash = computed_artifact_hash
                 if (
                     metadata
                     and metadata.get("artifact_hash")
@@ -1539,7 +1542,7 @@ class CoordinatorState:
             import numpy as np
 
             expected_shapes: list[tuple[int, ...]] | None = None
-            if ref_params is not None:
+            if ref_params:
                 expected_shapes = [np.asarray(layer).shape for layer in ref_params]
             valid_updates: list[dict[str, Any]] = []
             for upd in updates:

@@ -14,7 +14,7 @@ def clip_update_numpy(
     if max_norm <= 0:
         return [np.asarray(layer, dtype=np.float64).tolist() for layer in params]
     arrays = [np.asarray(layer, dtype=np.float64) for layer in params]
-    if ref_params is not None:
+    if ref_params:
         refs = [np.asarray(r, dtype=np.float64) for r in ref_params]
         deltas = [a - r for a, r in zip(arrays, refs, strict=True)]
     else:

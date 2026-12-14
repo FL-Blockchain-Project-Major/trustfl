@@ -33,8 +33,7 @@ def test_timeout_without_quorum_records_failed_not_finalized():
     assert state.register_client("client-2", {})
     assert state.submit_update("client-1", 1, [[1.0]], 1, {})
 
-    with state.lock:
-        state._aggregate_round_locked(timed_out=True)
+    state._aggregate_round(timed_out=True)
 
     assert state.round_history == [
         {
