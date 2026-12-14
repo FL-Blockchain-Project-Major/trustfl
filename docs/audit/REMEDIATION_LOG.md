@@ -155,3 +155,20 @@
 ### Scorecard (Before -> After -> Remaining)
 - **Tests/CI**: Jest coverage thresholds enforced; k6, chaos, and Playwright E2E scaffolding added.
 - **Security**: S1-S3, S8 fixed; S4-S7, S9-S12 partial.
+
+## Session 8: O1, O2, O3 (2026-12-14)
+- **Scope**: `O1` (Merkle commitments), `O2` (Smart contract upgrade), `O3` (Blockchain client hardening)
+- **Branch**: `audit/session-8-o1-o3` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O1** (`b24aa194`): Added `packages/crypto/trustfl_crypto/merkle.py` (domain-separated SHA-256 `MerkleTree`), `scripts/verify_round.py`, and `tests/unit/test_crypto_o1_merkle.py`.
+- **O3** (`8439218f`): Removed manual `PUT /blockchain/transactions/{tx_id}/confirm` endpoint from `apps/api/api/routers/blockchain.py`.
+- **O2**: Marked `BLOCKED-ON-HUMAN` for external smart contract audit; baseline 23 Mocha tests passing.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/contracts test`: Passed (23 passing)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-8 unit tests): 27 passed, 0 failed.
