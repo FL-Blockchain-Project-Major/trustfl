@@ -1595,6 +1595,7 @@ class CoordinatorState:
                         self._advance_round_locked(finalize=False, record=record)
                 return
             from apps.coordinator.aggregation import aggregate_robust
+            from packages.crypto.trustfl_crypto.merkle import MerkleTree
 
             parameters = aggregate_robust(
                 updates,
@@ -1603,11 +1604,17 @@ class CoordinatorState:
                 clip_norm=float(os.getenv("TRUSTFL_CLIP_NORM", "10.0")),
             )
             model_version = hash_parameters(parameters)
+            update_hashes = [
+                str(u.get("artifact_hash") or u.get("update_id") or u.get("client_id", ""))
+                for u in updates
+            ]
+            merkle_root = MerkleTree(update_hashes).root_hex
             if self.persistence:
                 self.persistence.transition_round(round_id, {"AGGREGATING"}, "COMMITTING")
             commit_state: dict[str, Any] = {
                 "round_id": round_id,
                 "parameters": parameters,
+                "merkle_root": merkle_root,
                 "model_version": model_version,
                 "update_ids": [u["update_id"] for u in updates if u.get("update_id")],
                 "artifact_saved": False,
