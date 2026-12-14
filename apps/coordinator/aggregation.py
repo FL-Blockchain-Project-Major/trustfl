@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from typing import Any
 
 import numpy as np
@@ -79,9 +80,14 @@ def aggregate_robust(
         best_idx = min(scores, key=lambda x: x[0])[1]
         return clipped_params[best_idx]
 
-    # Default: weighted FedAvg
-    weights = np.array([max(1, int(u.get("num_examples", 1))) for u in updates], dtype=np.float64)
-    weights = weights / np.sum(weights)
+    # Default: weighted FedAvg with MAX_CLIENT_WEIGHT_SHARE cap (default 0.5)
+    raw_weights = np.array([max(1, int(u.get("num_examples", 1))) for u in updates], dtype=np.float64)
+    total_w = float(np.sum(raw_weights))
+    weights = raw_weights / total_w
+    max_share = float(os.getenv("MAX_CLIENT_WEIGHT_SHARE", "0.5"))
+    if len(updates) > 1 and 0 < max_share < 1.0:
+        weights = np.minimum(weights, max_share)
+        weights = weights / np.sum(weights)
     result = []
     for i in range(num_layers):
         stacked = np.stack([np.asarray(p[i], dtype=np.float64) for p in clipped_params], axis=0)

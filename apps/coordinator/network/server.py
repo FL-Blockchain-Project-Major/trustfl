@@ -1891,6 +1891,22 @@ class CoordinatorState:
                     pass
         return True
 
+    def _abort_locked(
+        self,
+        reason: str,
+        record: dict[str, object] | None = None,
+    ) -> None:
+        """Abort the federation cleanly and unblock waiters."""
+        self.aborted = True
+        self.abort_reason = reason
+        self._round_active = False
+        if record is not None:
+            self.round_history.append(record)
+        self.pending_updates.clear()
+        self._aggregation_in_progress = False
+        self._done_event.set()
+        logger.error("Federation aborted: %s", reason)
+
     def _advance_round_locked(
         self,
         finalize: bool = True,
