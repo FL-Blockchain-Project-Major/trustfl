@@ -15,6 +15,19 @@ logger = logging.getLogger(__name__)
 FIELD_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617
 
 
+def verify_vkey_sha256(vkey_path: str, expected_sha256: str) -> None:
+    """Verify the ZKP verification key on disk matches the pinned SHA-256."""
+    import hashlib
+    from pathlib import Path
+
+    raw = Path(vkey_path).read_bytes()
+    actual = hashlib.sha256(raw).hexdigest()
+    if actual.lower() != expected_sha256.strip().lower():
+        raise RuntimeError(
+            f"ZKP verification key SHA-256 mismatch: expected {expected_sha256}, got {actual}"
+        )
+
+
 def field_from_text(value: str) -> str:
     import hashlib
 
