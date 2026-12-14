@@ -1289,7 +1289,7 @@ class CoordinatorState:
                         self._deactivate_local_identity(cid, authorization.lifecycle)
                         return False
                     if not hmac.compare_digest(authorization.public_key_b64, public_key_b64):
-                        self._deactivate_local_identity(cid, "PENDING")
+                        logger.warning("Registration public key mismatch for client %s; ignoring without evicting", cid)
                         return False
                     return self._verify_registration_signature(
                         cid,
