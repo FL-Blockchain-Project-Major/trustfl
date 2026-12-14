@@ -65,16 +65,6 @@ def record_tx(payload: TxCreate, service: BlockchainTxService = Depends(get_serv
 
 
 @router.put(
-    "/transactions/{tx_id}/confirm",
-    response_model=APIResponse[BlockchainTxOut],
-    dependencies=[Depends(require_permission("admin"))],
-)
-def confirm_tx(tx_id: str, payload: TxConfirm, service: BlockchainTxService = Depends(get_service)):  # noqa: B008
-    tx = service.confirm(tx_id, payload.tx_hash)
-    return APIResponse(data=tx)
-
-
-@router.put(
     "/transactions/{tx_id}/fail",
     response_model=APIResponse[BlockchainTxOut],
     dependencies=[Depends(require_permission("admin"))],
