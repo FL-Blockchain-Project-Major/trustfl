@@ -76,3 +76,23 @@
 - **Security**: S1-S3 fixed; S4-S12 partial (core primitives & tests landed; wiring/integration remaining).
 - **Tests**: +11 new Python unit tests (20/20 passing).
 - **Docs**: Updated `FINDINGS.md` and `REMEDIATION_LOG.md`.
+
+## Session 4: Wiring Primitives (2026-12-14)
+- **Scope**: Wire Session 2–3 primitives (`aggregation.py`, `env_safety.py`) into `apps/coordinator/network/server.py` and `apps/api/main.py`.
+- **Branch**: `audit/session-4-p0` (from `audit-remediation`)
+
+### Changes Made
+- **S8 + S10** (`620c63a`): Wired `aggregate_robust` into `_aggregate_round` and `validate_production_safety()` into `CoordinatorServer.start()` in `apps/coordinator/network/server.py`.
+- **S8** (`de08260`): Wired `validate_production_safety()` into `lifespan()` in `apps/api/main.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-4 unit tests): 20 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: S1-S3 fixed -> S1-S3, S8 fixed; S4-S7, S9-S12 partial.
+- **Tests**: 20/20 new Python unit tests passing; 18/18 dashboard; 23/23 contracts; 8/8 ZKP.
+- **Docs**: Updated `FINDINGS.md` and `REMEDIATION_LOG.md`.
