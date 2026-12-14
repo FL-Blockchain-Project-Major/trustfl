@@ -271,3 +271,19 @@
 - `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
 - `.venv/bin/python scripts/validate_deployment.py`: Passed
 - `.venv/bin/pytest -q` (Session 1-15 unit tests): 38 passed, 0 failed.
+
+## Session 16: Phase 5 Documentation Honesty (2026-12-14)
+- **Scope**: Phase 5 (`README.md`, `SECURITY.md`, `docs/ARCHITECTURE.md` accuracy & `NOT EXECUTED / NOT ACCEPTED` labels)
+- **Branch**: `audit/session-16-phase5-docs` (from `audit-remediation`)
+
+### Changes Made
+- Updated `README.md` with explicit plaintext coordinator visibility & fail-closed `ENVIRONMENT` default.
+- Updated `SECURITY.md` with implemented P0s and `NOT EXECUTED / NOT ACCEPTED` labels for human-gated / live-infra items.
+- Updated `docs/ARCHITECTURE.md` with accurate dashboard polling (no WebSockets), Merkle commitments, and mandatory ZKP verification.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (4 suites, 19 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-16 unit tests): 38 passed, 0 failed.
