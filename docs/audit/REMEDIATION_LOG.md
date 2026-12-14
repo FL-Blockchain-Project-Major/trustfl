@@ -229,3 +229,17 @@
 - `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
 - `.venv/bin/python scripts/validate_deployment.py`: Passed
 - `.venv/bin/pytest -q` (Session 1-12 unit tests): 34 passed, 0 failed.
+
+## Session 13: O7 Storage Hardening (2026-12-14)
+- **Scope**: `O7` (Atomic local artifact store, path confinement, size caps, AES-GCM envelope encryption)
+- **Branch**: `audit/session-13-o7-storage` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O7** (`eb16b238`): Added `packages/storage/trustfl_storage/safe_store.py` (`SafeLocalArtifactStore`, `encrypt_artifact_envelope`, `decrypt_artifact_envelope`) and `tests/unit/test_storage_o7.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-13 unit tests): 36 passed, 0 failed.
