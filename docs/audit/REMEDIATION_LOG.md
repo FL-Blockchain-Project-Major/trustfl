@@ -96,3 +96,24 @@
 - **Security**: S1-S3 fixed -> S1-S3, S8 fixed; S4-S7, S9-S12 partial.
 - **Tests**: 20/20 new Python unit tests passing; 18/18 dashboard; 23/23 contracts; 8/8 ZKP.
 - **Docs**: Updated `FINDINGS.md` and `REMEDIATION_LOG.md`.
+
+## Session 5: Phase 3 + Phase 4 (2026-12-14)
+- **Scope**: Phase 3 (API housekeeping, operational runbooks) + Phase 4 (`allow_nan=False` canonical JSON vectors, Dependabot, CODEOWNERS)
+- **Branch**: `audit/session-5-ops-ci` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **API Housekeeping** (`3e6d7bf`, `f22e4b0`): Disabled `/docs`, `/redoc`, `/openapi.json` in production and added `Strict-Transport-Security`, `Content-Security-Policy`, and `Permissions-Policy` headers in `apps/api/main.py`; added `tests/unit/test_api_p3_housekeeping.py`.
+- **Canonical JSON** (`44b272c`, `2ec4491`): Enforced `allow_nan=False` in `packages/crypto/trustfl_crypto/canonical.py` (`CanonicalUpdate` and `canonical_artifact_bytes`); added `tests/unit/test_canonical_p4_vectors.py`.
+- **Runbooks & CI** (`2ec4491`): Added 6 operational runbooks in `docs/runbooks/` (`pitr_wal_recovery.md`, `stuck_round.md`, `coordinator_failover.md`, `outbox_drain_replay.md`, `client_revocation.md`, `restore_from_backup.md`), `.github/dependabot.yml`, and `.github/CODEOWNERS`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-5 unit tests): 25 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: S1-S3, S8 fixed; S4-S7, S9-S12 partial; API prod docs disabled + HSTS/CSP/Permissions-Policy added.
+- **Ops/Docs**: 6 runbooks + Dependabot + CODEOWNERS added; Helm/Kustomize, Alembic, Dockerfiles, Prometheus/Grafana, Playwright/k6/chaos remaining.
+- **Tests**: 25/25 new Python unit tests passing; 18/18 dashboard; 23/23 contracts; 8/8 ZKP.
