@@ -201,3 +201,17 @@
 - `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
 - `.venv/bin/python scripts/validate_deployment.py`: Passed
 - `.venv/bin/pytest -q` (Session 1-10 unit tests): 31 passed, 0 failed.
+
+## Session 11: O5 Client-Side Differential Privacy (2026-12-14)
+- **Scope**: `O5` (Client-side differential privacy: L2 clipping, calibrated Gaussian noise, `GaussianAccountant`)
+- **Branch**: `audit/session-11-o5-dp` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O5** (`10e07f53`): Added `packages/crypto/trustfl_crypto/dp.py` (`DPConfig`, `GaussianAccountant`, `apply_client_dp`) and `tests/unit/test_crypto_o5_dp.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-11 unit tests): 32 passed, 0 failed.
