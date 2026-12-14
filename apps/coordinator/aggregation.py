@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from typing import Any
+
 import numpy as np
 
 
@@ -15,7 +16,7 @@ def clip_update_numpy(
     arrays = [np.asarray(layer, dtype=np.float64) for layer in params]
     if ref_params is not None:
         refs = [np.asarray(r, dtype=np.float64) for r in ref_params]
-        deltas = [a - r for a, r in zip(arrays, refs)]
+        deltas = [a - r for a, r in zip(arrays, refs, strict=True)]
     else:
         refs = [np.zeros_like(a) for a in arrays]
         deltas = arrays
@@ -24,7 +25,7 @@ def clip_update_numpy(
     norm = float(np.sqrt(sq_norm))
     if norm > max_norm and norm > 0:
         scale = max_norm / norm
-        clipped = [r + d * scale for r, d in zip(refs, deltas)]
+        clipped = [r + d * scale for r, d in zip(refs, deltas, strict=True)]
     else:
         clipped = arrays
     return [c.tolist() for c in clipped]

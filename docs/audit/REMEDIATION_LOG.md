@@ -34,3 +34,25 @@
 - **Security**: 0/12 P0s fixed -> S1, S2 fixed; S3, S4, S7, S8, S9, S12 partial -> S5, S6, S10, S11 open; partial items to complete.
 - **Tests**: Dashboard 12 -> 18 tests; +6 new Python unit tests for S2, S3, S4, S7, S9.
 - **Docs**: `docs/audit/FINDINGS.md` and `docs/audit/REMEDIATION_LOG.md` initialized.
+
+## Session 2: Remaining Phase 1 P0s (2026-12-14)
+- **Scope**: Complete remaining Phase 1 P0 items (`S3`, `S10`, `S11`, etc.)
+- **Branch**: `audit/session-2-p0` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **S3** (`14698d5`): Removed dead `_aggregate_round_locked` from `apps/coordinator/network/server.py`.
+- **S10** (`908a1eb`): Added `apps/coordinator/aggregation.py` (`clip_update_numpy`, `aggregate_robust` with `coordinate_median`, `trimmed_mean`, `krum`, `fedavg`) and `tests/unit/test_coordinator_s10_robust_agg.py`.
+- **S11** (`f233753`): Added `packages/crypto/trustfl_crypto/key_signer.py` (`Signer`, `EncryptedFileSigner` with `0o600`), `docs/runbooks/coordinator_key_rotation.md`, and `tests/unit/test_crypto_s11_signer.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/contracts test`: Passed (23 passing)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1+2 unit tests): 9 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: S1, S2 fixed -> S3 fixed; S10, S11 partial -> S5, S6 open; S4, S7, S8, S9, S10, S11, S12 partial.
+- **Tests**: +3 new Python unit tests (9/9 passing).
+- **Docs**: Added `docs/runbooks/coordinator_key_rotation.md`; updated `FINDINGS.md` and `REMEDIATION_LOG.md`.
