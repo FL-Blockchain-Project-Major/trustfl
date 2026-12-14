@@ -136,3 +136,22 @@
 - **Security**: S1-S3, S8 fixed; S4-S7, S9-S12 partial.
 - **Ops/Infra**: Helm v2 + HPA/PDB/migration-hook/PrometheusRule added; per-service Dockerfiles, backup CronJob, Grafana dashboard, and CI coverage gates remaining.
 - **Tests**: 25/25 new Python unit tests passing; 18/18 dashboard; 23/23 contracts; 8/8 ZKP.
+
+## Session 7: Coverage Gates, k6, Chaos, Playwright Scaffolding (2026-12-14)
+- **Scope**: Phase 4 Jest coverage thresholds, k6 load test, chaos test scaffolding, Playwright E2E config/spec
+- **Branch**: `audit/session-7-ci-tests` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **Dashboard Coverage**: Added `coverageThreshold` (40% branches, 50% functions/lines/statements) and `testPathIgnorePatterns` in `apps/dashboard/jest.config.js` (actual: 83.23% stmts, 72.66% branches, 87.5% funcs, 83.95% lines).
+- **Load / Chaos / E2E Scaffolding**: Added `tests/load/k6_submit_load.js`, `tests/chaos/test_chaos_resilience.py`, `apps/dashboard/playwright.config.ts`, and `apps/dashboard/e2e/auth.spec.ts`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test -- --coverage`: Passed (3 suites, 18 tests, all coverage thresholds met)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q`: 25 passed, 1 skipped (`test_chaos_resilience.py` gated on `TRUSTFL_RUN_CHAOS_TESTS=true`).
+
+### Scorecard (Before -> After -> Remaining)
+- **Tests/CI**: Jest coverage thresholds enforced; k6, chaos, and Playwright E2E scaffolding added.
+- **Security**: S1-S3, S8 fixed; S4-S7, S9-S12 partial.
