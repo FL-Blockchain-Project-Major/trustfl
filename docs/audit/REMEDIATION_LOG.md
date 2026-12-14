@@ -187,3 +187,17 @@
 - `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
 - `.venv/bin/python scripts/validate_deployment.py`: Passed
 - `.venv/bin/pytest -q` (Session 1-9 unit tests): 30 passed, 0 failed.
+
+## Session 10: O4 ZKP Pinning & Proof Statement (2026-12-14)
+- **Scope**: `O4` (ZKP verification key SHA-256 pinning, accurate `docs/proof_statement.md`, `BLOCKED-ON-HUMAN` trusted-setup ceremony)
+- **Branch**: `audit/session-10-o4-zkp` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O4** (`b822a16a`, `8817d547`): Added `verify_vkey_sha256()` in `apps/coordinator/zkp_verifier.py`, `docs/proof_statement.md`, and `tests/unit/test_zkp_o4_vkey_pin.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-10 unit tests): 31 passed, 0 failed.
