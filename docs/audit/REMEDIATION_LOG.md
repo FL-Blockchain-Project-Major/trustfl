@@ -56,3 +56,23 @@
 - **Security**: S1, S2 fixed -> S3 fixed; S10, S11 partial -> S5, S6 open; S4, S7, S8, S9, S10, S11, S12 partial.
 - **Tests**: +3 new Python unit tests (9/9 passing).
 - **Docs**: Added `docs/runbooks/coordinator_key_rotation.md`; updated `FINDINGS.md` and `REMEDIATION_LOG.md`.
+
+## Session 3: S5, S6, and S8 (2026-12-14)
+- **Scope**: `S5` (pre-auth `/submit` DoS + wall-clock deadline), `S6` (request body SHA-256 in signatures), `S8` (single `ENVIRONMENT` source of truth + prod startup refusals)
+- **Branch**: `audit/session-3-p0` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **S8** (`52d7fd7`): Added `apps/coordinator/env_safety.py` (`get_environment`, `is_production_like`, `validate_production_safety`) and `tests/unit/test_env_s8_safety.py`.
+- **S5 + S6** (`3ddd6fa`): Added `apps/coordinator/network/request_auth.py` (`body_sha256_hex`, `build_request_signature_payload`, `verify_client_id_binding`, `read_body_with_deadline`, `PerClientConcurrencyLimiter`) and `tests/unit/test_coordinator_s5_s6_request_auth.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-3 unit tests): 20 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: S1-S3 fixed; S4-S12 partial (core primitives & tests landed; wiring/integration remaining).
+- **Tests**: +11 new Python unit tests (20/20 passing).
+- **Docs**: Updated `FINDINGS.md` and `REMEDIATION_LOG.md`.
