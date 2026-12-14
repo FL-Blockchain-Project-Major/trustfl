@@ -6,7 +6,7 @@ def test_round1_malformed_shape_quarantined_and_round_completes(monkeypatch):
     state = CoordinatorState(min_clients=2, num_rounds=2, require_signatures=False)
     state.current_round = 1
     state._round_active = True
-    state.global_parameters = None
+    state.global_parameters = []
     for cid in ("c1", "c2", "c3"):
         state.registered_clients[cid] = {"pubkey": "k", "lifecycle": "ACTIVE"}
     state.pending_updates = {
