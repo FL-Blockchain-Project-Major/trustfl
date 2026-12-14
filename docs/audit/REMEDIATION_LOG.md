@@ -257,3 +257,17 @@
 - `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
 - `.venv/bin/python scripts/validate_deployment.py`: Passed
 - `.venv/bin/pytest -q` (Session 1-14 unit tests): 36 passed, 0 failed.
+
+## Session 15: O9 Identity and Access (2026-12-14)
+- **Scope**: `O9` (OIDC RBAC principal, revocable sessions, rotating service key ring)
+- **Branch**: `audit/session-15-o9-iam` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O9** (`1772cdf5`): Added `apps/api/api/security/oidc_rbac.py` (`Role`, `OIDCPrincipal`, `RevocableSessionStore`, `RotatingKeyRing`) and `tests/unit/test_api_o9_iam.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (4 suites, 19 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-15 unit tests): 38 passed, 0 failed.
