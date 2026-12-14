@@ -33,9 +33,10 @@ class MerkleTree:
             cur = self._levels[-1]
             nxt: list[bytes] = []
             for i in range(0, len(cur), 2):
-                left = cur[i]
-                right = cur[i + 1] if i + 1 < len(cur) else cur[i]
-                nxt.append(_hash_node(left, right))
+                if i + 1 < len(cur):
+                    nxt.append(_hash_node(cur[i], cur[i + 1]))
+                else:
+                    nxt.append(cur[i])
             self._levels.append(nxt)
 
     @property
@@ -48,13 +49,14 @@ class MerkleTree:
         proof: list[MerkleProofStep] = []
         for level in self._levels[:-1]:
             is_right_node = idx % 2 == 1
-            sibling_idx = idx - 1 if is_right_node else (idx + 1 if idx + 1 < len(level) else idx)
-            proof.append(
-                MerkleProofStep(
-                    sibling_hex=level[sibling_idx].hex(),
-                    is_left=is_right_node,
+            sibling_idx = idx - 1 if is_right_node else idx + 1
+            if sibling_idx < len(level):
+                proof.append(
+                    MerkleProofStep(
+                        sibling_hex=level[sibling_idx].hex(),
+                        is_left=is_right_node,
+                    )
                 )
-            )
             idx //= 2
         return proof
 

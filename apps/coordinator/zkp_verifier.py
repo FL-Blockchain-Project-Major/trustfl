@@ -56,6 +56,12 @@ class ZKPVerifier:
             self.timeout_seconds = float(timeout_seconds)
         if not self.command:
             raise RuntimeError("ZKP_VERIFY_COMMAND is required for mandatory proof verification")
+        vkey_path = os.getenv("ZKP_VKEY_PATH", "").strip()
+        vkey_sha256 = os.getenv("ZKP_VKEY_SHA256", "").strip()
+        if vkey_path and vkey_sha256:
+            verify_vkey_sha256(vkey_path, vkey_sha256)
+        elif vkey_path and os.getenv("ENVIRONMENT", "production").strip().lower() in ("production", "prod", "staging"):
+            raise RuntimeError("ZKP_VKEY_SHA256 is required in production when ZKP_VKEY_PATH is set")
 
     @staticmethod
     def _valid_public_signals(signals: Any) -> bool:
