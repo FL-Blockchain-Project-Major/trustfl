@@ -1,0 +1,16 @@
+{{- if and .Values.pdb .Values.pdb.enabled }}
+{{- range $component := list "api" "dashboard" "coordinator" }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "trustfl.fullname" $ }}-{{ $component }}
+  labels:
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  minAvailable: {{ $.Values.pdb.minAvailable | default 1 }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: {{ $component }}
+{{- end }}
+{{- end }}

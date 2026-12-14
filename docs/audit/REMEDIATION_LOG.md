@@ -117,3 +117,22 @@
 - **Security**: S1-S3, S8 fixed; S4-S7, S9-S12 partial; API prod docs disabled + HSTS/CSP/Permissions-Policy added.
 - **Ops/Docs**: 6 runbooks + Dependabot + CODEOWNERS added; Helm/Kustomize, Alembic, Dockerfiles, Prometheus/Grafana, Playwright/k6/chaos remaining.
 - **Tests**: 25/25 new Python unit tests passing; 18/18 dashboard; 23/23 contracts; 8/8 ZKP.
+
+## Session 6: Helm v2, HPA, PDB, Migration Hook, PrometheusRule (2026-12-14)
+- **Scope**: Phase 3 Helm/K8s infrastructure (`Chart.yaml` v2, `values.schema.json`, HPA, PDB, Alembic pre-install/pre-upgrade hook Job, `PrometheusRule`)
+- **Branch**: `audit/session-6-infra-ci` (from `audit-remediation`)
+
+### Changes Made
+- **Helm** (`5c86cf1`): Upgraded `deploy/helm/trustfl/Chart.yaml` to `apiVersion: v2`; added `values.schema.json`, `templates/hpa.yaml`, `templates/pdb.yaml`, `templates/migration-job.yaml`, and `templates/prometheusrule.yaml`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-6 unit tests): 25 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: S1-S3, S8 fixed; S4-S7, S9-S12 partial.
+- **Ops/Infra**: Helm v2 + HPA/PDB/migration-hook/PrometheusRule added; per-service Dockerfiles, backup CronJob, Grafana dashboard, and CI coverage gates remaining.
+- **Tests**: 25/25 new Python unit tests passing; 18/18 dashboard; 23/23 contracts; 8/8 ZKP.
