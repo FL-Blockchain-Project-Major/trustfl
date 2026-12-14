@@ -172,3 +172,18 @@
 - `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
 - `.venv/bin/python scripts/validate_deployment.py`: Passed
 - `.venv/bin/pytest -q` (Session 1-8 unit tests): 27 passed, 0 failed.
+
+## Session 9: O1 & O3 Completion (2026-12-14)
+- **Scope**: Complete `O1` (round Merkle root wiring) and `O3` (EIP-1559 fee cap, gas buffer, revert classification, reorg detection)
+- **Branch**: `audit/session-9-o1-o3` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O1** (`f7dc354e`): Wired `MerkleTree` root computation into `_aggregate_round` in `apps/coordinator/network/server.py`; added `tests/unit/test_coordinator_o1_round_merkle.py`.
+- **O3** (`fda4ccb2`): Added `packages/blockchain/trustfl_blockchain/tx_policy.py` (`apply_gas_buffer`, `compute_eip1559_fees`, `is_deterministic_revert`, `detect_reorg`) and `tests/unit/test_blockchain_o3_policy.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-9 unit tests): 30 passed, 0 failed.
