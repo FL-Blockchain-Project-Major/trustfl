@@ -1,5 +1,7 @@
-{{- if and .Values.pdb .Values.pdb.enabled }}
+{{- if .Values.podDisruptionBudget }}
 {{- range $component := list "api" "dashboard" "coordinator" }}
+{{- $cfg := index $.Values.podDisruptionBudget $component }}
+{{- if and $cfg $cfg.enabled }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -8,9 +10,10 @@ metadata:
   labels:
     app.kubernetes.io/component: {{ $component }}
 spec:
-  minAvailable: {{ $.Values.pdb.minAvailable | default 1 }}
+  minAvailable: {{ $cfg.minAvailable | default 1 }}
   selector:
     matchLabels:
       app.kubernetes.io/component: {{ $component }}
+{{- end }}
 {{- end }}
 {{- end }}
