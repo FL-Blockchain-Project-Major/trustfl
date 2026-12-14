@@ -1265,6 +1265,10 @@ class CoordinatorState:
         if not cid or not public_key_b64 or not nonce or not signature:
             return False
         message = _wire_message("trustfl-registration-v1", cid, public_key_b64, nonce)
+        # S2: Verify proof of possession (signature) BEFORE touching enrollment state
+        # so an unauthenticated or forged /register request can never evict an active client.
+        if not _verify_public_key_signature(public_key_b64, message, signature):
+            return False
         now = time.time()
         if os.getenv("ENVIRONMENT", "development").lower() == "production":
             if not self.persistence or not hasattr(self.persistence, "authorized_client"):
