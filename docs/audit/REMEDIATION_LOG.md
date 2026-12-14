@@ -215,3 +215,17 @@
 - `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
 - `.venv/bin/python scripts/validate_deployment.py`: Passed
 - `.venv/bin/pytest -q` (Session 1-11 unit tests): 32 passed, 0 failed.
+
+## Session 12: O6 Scalable Binary Transport & Streaming Aggregation (2026-12-14)
+- **Scope**: `O6` (Compressed `.npz` binary tensor transport, SHA-256 hash-after-decode, `StreamingFedAvgAccumulator`)
+- **Branch**: `audit/session-12-o6-transport` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O6** (`e3cf5d39`): Added `packages/crypto/trustfl_crypto/binary_transport.py` (`encode_npz_update`, `decode_npz_update`, `StreamingFedAvgAccumulator`) and `tests/unit/test_o6_binary_transport.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-12 unit tests): 34 passed, 0 failed.
