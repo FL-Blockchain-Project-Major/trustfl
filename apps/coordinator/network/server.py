@@ -1594,7 +1594,14 @@ class CoordinatorState:
                         self.pending_updates.clear()
                         self._advance_round_locked(finalize=False, record=record)
                 return
-            parameters = _fedavg(updates, ref_params)
+            from apps.coordinator.aggregation import aggregate_robust
+
+            parameters = aggregate_robust(
+                updates,
+                ref_params,
+                method=os.getenv("TRUSTFL_AGGREGATION_METHOD", "fedavg"),
+                clip_norm=float(os.getenv("TRUSTFL_CLIP_NORM", "10.0")),
+            )
             model_version = hash_parameters(parameters)
             if self.persistence:
                 self.persistence.transition_round(round_id, {"AGGREGATING"}, "COMMITTING")
@@ -2305,6 +2312,9 @@ class CoordinatorServer:
     # ------------------------------------------------------------------
 
     def start(self) -> None:
+        from apps.coordinator.env_safety import validate_production_safety
+
+        validate_production_safety()
         """Start HTTP + monitor threads (non-blocking)."""
         self._http_thread = threading.Thread(
             target=self._serve_http, daemon=True, name="coord-http"
