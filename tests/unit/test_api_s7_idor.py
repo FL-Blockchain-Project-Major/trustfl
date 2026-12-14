@@ -1,13 +1,15 @@
-from fastapi import FastAPI, Depends
+from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
-from apps.api.api.security.auth import AuthContext, require_permission, require_federation_access
+
+from apps.api.api.security.auth import AuthContext, require_permission
 
 
 def test_non_ascii_bearer_token_returns_401_not_500(monkeypatch):
-    from starlette.requests import Request
-    from apps.api.api.security.auth import authenticate
-    from fastapi import HTTPException
     import pytest
+    from fastapi import HTTPException
+    from starlette.requests import Request
+
+    from apps.api.api.security.auth import authenticate
 
     monkeypatch.setenv("API_AUTH_REQUIRED", "true")
     monkeypatch.setenv("API_READ_KEY", "secret-read-key")
@@ -30,7 +32,7 @@ def test_federation_scoped_key_cannot_access_other_federation(monkeypatch):
     app = FastAPI()
 
     @app.get("/federations/{federation_id}")
-    def get_fed(federation_id: str, ctx: AuthContext = Depends(require_permission("read"))):
+    def get_fed(federation_id: str, _ctx: AuthContext = Depends(require_permission("read"))):  # noqa: B008
         return {"id": federation_id}
 
     client = TestClient(app)

@@ -1,4 +1,5 @@
 from unittest.mock import MagicMock
+
 from apps.coordinator.network.server import CoordinatorState
 
 

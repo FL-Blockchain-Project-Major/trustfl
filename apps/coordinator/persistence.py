@@ -175,7 +175,7 @@ class CoordinatorPersistence:
         except IntegrityError:
             return False
 
-    def assert_fencing_token(self, db: Session) -> None:
+    def assert_fencing_token(self, db) -> None:
         """Verify that this coordinator still holds the active fencing token."""
         expected = getattr(self, "fencing_token", None)
         if expected is None:
