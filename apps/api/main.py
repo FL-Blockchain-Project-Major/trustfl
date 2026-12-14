@@ -56,6 +56,9 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), handlers=[handler], fo
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    from apps.coordinator.env_safety import validate_production_safety
+
+    validate_production_safety()
     from apps.api.api.db.session import check_config
 
     check_config(app)
