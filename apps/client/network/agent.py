@@ -259,13 +259,15 @@ class DistributedClientAgent:
                     _UNREACHABLE_EXIT_THRESHOLD,
                 )
                 if self._consecutive_failures >= _UNREACHABLE_EXIT_THRESHOLD:
-                    logger.info(
-                        "[%s] Coordinator has been unreachable for %d consecutive polls "
-                        "after submitting round %d — assuming federation complete, exiting.",
+                    logger.error(
+                        "[%s] Coordinator unreachable for %d consecutive polls "
+                        "after submitting round %d — exiting with unreachable state.",
                         self.client_id,
                         self._consecutive_failures,
                         self.last_round_submitted,
                     )
+                    self.coordinator_unreachable = True
+                    self.federation_complete = False
                     self._stop_event.set()
             return False
         # Coordinator responded — reset the failure counter.
@@ -276,6 +278,8 @@ class DistributedClientAgent:
                 self.client_id,
                 status.get("status"),
             )
+            self.federation_complete = status.get("status") == "DONE"
+            self.coordinator_unreachable = False
             self._stop_event.set()
             return False
 

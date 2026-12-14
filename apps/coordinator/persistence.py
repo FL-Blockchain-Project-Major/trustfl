@@ -170,9 +170,26 @@ class CoordinatorPersistence:
                     row.holder_id = self.holder_id
                     row.expires_at = now + timedelta(seconds=ttl_seconds)
                 db.commit()
+                self.fencing_token = int(row.fencing_token)
                 return True
         except IntegrityError:
             return False
+
+    def assert_fencing_token(self, db) -> None:
+        """Verify that this coordinator still holds the active fencing token."""
+        expected = getattr(self, "fencing_token", None)
+        if expected is None:
+            return
+        row = (
+            db.query(self.CoordinatorLease)
+            .filter(self.CoordinatorLease.federation_id == self.federation_id)
+            .one_or_none()
+        )
+        if row is None or row.holder_id != self.holder_id or int(row.fencing_token) != int(expected):
+            raise RuntimeError(
+                f"Stale coordinator fencing token (expected={expected}, "
+                f"actual={getattr(row, 'fencing_token', None)}, holder={getattr(row, 'holder_id', None)})"
+            )
 
     def release_lease(self) -> None:
         with self._session() as db:

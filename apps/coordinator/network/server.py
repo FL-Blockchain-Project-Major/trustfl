@@ -299,6 +299,7 @@ class CoordinatorState:
 
         # cid → update dict (for the current round)
         self.pending_updates: dict[str, dict[str, Any]] = {}
+        self.quarantined_updates: dict[str, dict[str, Any]] = {}
         self._inflight_updates: set[str] = set()
         self._inflight_nonces: set[str] = set()
         self._inflight_registrations: set[str] = set()
@@ -402,8 +403,9 @@ class CoordinatorState:
                 )
             except Exception:
                 logger.exception(
-                    "Coordinator state recovery failed; refusing to infer lifecycle state"
+                    "Coordinator state recovery failed; refusing to serve with partial state"
                 )
+                raise
 
     # ------------------------------------------------------------------
     # Helpers
@@ -813,11 +815,12 @@ class CoordinatorState:
                     else None
                 )
                 del artifact_data
-                artifact_hash = (
-                    stored_artifact.sha256_hash
-                    if stored_artifact
-                    else (metadata["artifact_hash"] if metadata else "0x_dummy_hash")
-                )
+                if stored_artifact:
+                    artifact_hash = stored_artifact.sha256_hash
+                elif metadata and metadata.get("artifact_hash"):
+                    artifact_hash = metadata["artifact_hash"]
+                else:
+                    raise RuntimeError("Missing artifact_hash: cannot record update without verified artifact")
                 if (
                     metadata
                     and metadata.get("artifact_hash")
@@ -1265,6 +1268,10 @@ class CoordinatorState:
         if not cid or not public_key_b64 or not nonce or not signature:
             return False
         message = _wire_message("trustfl-registration-v1", cid, public_key_b64, nonce)
+        # S2: Verify proof of possession (signature) BEFORE touching enrollment state
+        # so an unauthenticated or forged /register request can never evict an active client.
+        if not _verify_public_key_signature(public_key_b64, message, signature):
+            return False
         now = time.time()
         if os.getenv("ENVIRONMENT", "development").lower() == "production":
             if not self.persistence or not hasattr(self.persistence, "authorized_client"):
@@ -1527,6 +1534,66 @@ class CoordinatorState:
             # summation is not associative). This ensures reproducible results regardless of
             # client submission order.
             updates.sort(key=lambda u: u.get("client_id", u.get("update_id", "")))
+            # S3: Validate shapes across all pending updates before aggregation;
+            # quarantine offending updates instead of wedging the round.
+            import numpy as np
+
+            expected_shapes: list[tuple[int, ...]] | None = None
+            if ref_params is not None:
+                expected_shapes = [np.asarray(layer).shape for layer in ref_params]
+            valid_updates: list[dict[str, Any]] = []
+            for upd in updates:
+                cid = str(upd.get("client_id", upd.get("update_id", "unknown")))
+                params = upd.get("parameters")
+                if not isinstance(params, list):
+                    self.quarantined_updates[cid] = {
+                        "round": round_id,
+                        "reason": "invalid_parameters_type",
+                    }
+                    logger.warning("Quarantined update from %s in round %d: parameters not a list", cid, round_id)
+                    continue
+                try:
+                    shapes = [np.asarray(layer).shape for layer in params]
+                except Exception:
+                    self.quarantined_updates[cid] = {
+                        "round": round_id,
+                        "reason": "unreadable_parameter_shapes",
+                    }
+                    logger.warning("Quarantined update from %s in round %d: unreadable shapes", cid, round_id)
+                    continue
+                if expected_shapes is None:
+                    expected_shapes = shapes
+                if shapes != expected_shapes:
+                    self.quarantined_updates[cid] = {
+                        "round": round_id,
+                        "reason": f"shape_mismatch: expected {expected_shapes}, got {shapes}",
+                    }
+                    logger.warning(
+                        "Quarantined update from %s in round %d: shape mismatch (%s != %s)",
+                        cid,
+                        round_id,
+                        shapes,
+                        expected_shapes,
+                    )
+                    continue
+                valid_updates.append(upd)
+            updates = valid_updates
+            if len(updates) < self.min_clients:
+                if self.persistence:
+                    self.persistence.fail_round(round_id)
+                with self.lock:
+                    if self.current_round == round_id:
+                        record = {
+                            "round": round_id,
+                            "num_successful_clients": len(updates),
+                            "timed_out": timed_out,
+                            "status": "FAILED",
+                            "reason": "quorum_lost_after_shape_validation",
+                            "metrics": _avg_metrics([u["metrics"] for u in updates]),
+                        }
+                        self.pending_updates.clear()
+                        self._advance_round_locked(finalize=False, record=record)
+                return
             parameters = _fedavg(updates, ref_params)
             model_version = hash_parameters(parameters)
             if self.persistence:

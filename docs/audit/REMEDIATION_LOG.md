@@ -1,0 +1,36 @@
+# TrustFL Audit Remediation Log
+
+## Session 1: Phase 0 + Phase 1 (2026-12-14)
+- **Scope**: Phase 0 (Baseline and verification of S1-S12) + Phase 1 (Critical security fixes S1-S12)
+- **Branch**: `audit/session-1-p0` (from `audit-remediation` at `4a9cc62eca9b5e02dcf7042863778c78e1902e96`)
+
+### Baseline Results (Commit `4a9cc62eca9b5e02dcf7042863778c78e1902e96`)
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 12 tests passed)
+- `npm --prefix packages/contracts test`: Passed (23 passing)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed (`[+] All production deployment security checks PASSED.`)
+- `.venv/bin/pytest -q`: 9 collection errors (`libXau-154567c4.so.6.0.0: cannot open shared object file` from `cv2`/`PIL.Image` in headless env). Excluding those 9 files: 14 failed (loopback/socket tests blocked in sandbox), 4 skipped (PostgreSQL tests require `TRUSTFL_TEST_DATABASE_URL`), remaining unit/integration tests passed.
+
+### Changes Made & Tests Added
+- **S1** (`11fda7c`): Added `apps/dashboard/middleware.ts`, `apps/dashboard/app/login/page.tsx`, removed `API_ADMIN_KEY` from `apps/dashboard/app/api/dashboard/[...path]/route.ts`, added rate limiting/lockout to `apps/dashboard/app/api/dashboard/session/route.ts`, replaced `Home.test.tsx` with real middleware tests.
+- **S2** (`ad3e525`): Verified registration signature before checking enrollment state in `apps/coordinator/network/server.py`; added `tests/unit/test_coordinator_s2_eviction.py`.
+- **S3** (`6d9c6fc`): Added pre-aggregation shape validation and quarantine in `_aggregate_round`; added `tests/unit/test_coordinator_s3_aggregation.py`.
+- **S4** (`8cac0fc`): Added `assert_fencing_token` in `apps/coordinator/persistence.py` and fail-closed `restore_state` in `apps/coordinator/network/server.py`; added `tests/unit/test_coordinator_s4_fencing.py`.
+- **S7** (`fa4db5f`): Fixed `/federations/{id}` regex and UTF-8 byte-compare in `apps/api/api/security/auth.py`; added `tests/unit/test_api_s7_idor.py`.
+- **S8** (`661c473`): Removed `"0x_dummy_hash"` fallback in `apps/coordinator/network/server.py`.
+- **S9** (`1603682`): Bounded `MetricsRegistry.observe()` with `deque(maxlen=1000)` and emitted `# TYPE`/`# HELP` in `packages/observability/trustfl_observability/metrics.py`; added `tests/unit/test_observability_s9.py`.
+- **S12** (`c78913f`): Distinguished `coordinator_unreachable` from `federation_complete` in `apps/client/network/agent.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests passed)
+- `npm --prefix packages/contracts test`: Passed (23 passing)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q tests/unit/test_coordinator_s2_eviction.py tests/unit/test_coordinator_s3_aggregation.py tests/unit/test_coordinator_s4_fencing.py tests/unit/test_api_s7_idor.py tests/unit/test_observability_s9.py`: 6 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: 0/12 P0s fixed -> S1, S2 fixed; S3, S4, S7, S8, S9, S12 partial -> S5, S6, S10, S11 open; partial items to complete.
+- **Tests**: Dashboard 12 -> 18 tests; +6 new Python unit tests for S2, S3, S4, S7, S9.
+- **Docs**: `docs/audit/FINDINGS.md` and `docs/audit/REMEDIATION_LOG.md` initialized.
