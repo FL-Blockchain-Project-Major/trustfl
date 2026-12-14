@@ -39,24 +39,47 @@ class MetricsRegistry:
             self._gauges[(name, self._key(labels))] = value
 
     def observe(self, name: str, value: float, labels: Mapping[str, str] | None = None) -> None:
+        from collections import deque
+
         key = (name, self._key(labels))
         with self._lock:
-            count, total, buckets = self._histograms.get(key, (0, 0.0, []))
-            self._histograms[key] = (count + 1, total + value, [*buckets, value])
+            entry = self._histograms.get(key)
+            if entry is None:
+                window: deque[float] = deque(maxlen=1000)
+                window.append(value)
+                self._histograms[key] = (1, value, window)
+            else:
+                count, total, window = entry
+                window.append(value)
+                self._histograms[key] = (count + 1, total + value, window)
 
     def render(self) -> str:
         lines: list[str] = []
+        emitted_meta: set[str] = set()
         with self._lock:
             for (name, labels), value in sorted(self._counters.items()):
+                if name not in emitted_meta:
+                    lines.append(f"# HELP {name} TrustFL counter {name}")
+                    lines.append(f"# TYPE {name} counter")
+                    emitted_meta.add(name)
                 lines.append(f"{name}{self._labels(labels)} {value:g}")
             for (name, labels), value in sorted(self._gauges.items()):
+                if name not in emitted_meta:
+                    lines.append(f"# HELP {name} TrustFL gauge {name}")
+                    lines.append(f"# TYPE {name} gauge")
+                    emitted_meta.add(name)
                 lines.append(f"{name}{self._labels(labels)} {value:g}")
             for (name, labels), (count, total, values) in sorted(self._histograms.items()):
+                if name not in emitted_meta:
+                    lines.append(f"# HELP {name} TrustFL summary {name}")
+                    lines.append(f"# TYPE {name} summary")
+                    emitted_meta.add(name)
                 base = self._labels(labels)
                 lines.append(f"{name}_count{base} {count}")
                 lines.append(f"{name}_sum{base} {total:g}")
+                sorted_vals = sorted(values)
                 for quantile in (0.5, 0.9, 0.99):
-                    sample = sorted(values)[min(len(values) - 1, int((len(values) - 1) * quantile))]
+                    sample = sorted_vals[min(len(sorted_vals) - 1, int((len(sorted_vals) - 1) * quantile))]
                     suffix = self._labels((*labels, ("quantile", str(quantile))))
                     lines.append(f"{name}{suffix} {sample:g}")
         return "\n".join(lines) + ("\n" if lines else "")
