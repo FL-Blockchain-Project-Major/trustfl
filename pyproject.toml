@@ -18,7 +18,7 @@ dependencies = [
     "uvicorn==0.54.0",
     "web3==8.0.0",
     "cryptography==50.0.2",
-    "httpx==0.28.1",
+    "httpx==0.29.0",
     "httpx2==2.16.2",
     "Pillow==13.0.0",
     "psycopg[binary]==3.3.6",
