@@ -200,6 +200,7 @@ class CoordinatorPersistence:
 
     def ensure_federation(self, min_clients: int, max_rounds: int) -> None:
         with self._session() as db:
+            self.assert_fencing_token(db)
             federation = db.get(self.Federation, self.federation_id)
             if federation is None:
                 federation = self.Federation(
@@ -214,6 +215,7 @@ class CoordinatorPersistence:
 
     def register_client(self, client_id: str, public_key: str, capabilities: dict) -> None:
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = (
                 db.query(self.Client, self.Federation)
                 .join(self.Federation, self.Federation.id == self.Client.federation_id)
@@ -256,6 +258,7 @@ class CoordinatorPersistence:
 
     def heartbeat(self, client_id: str) -> None:
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = (
                 db.query(self.Client, self.Federation)
                 .join(self.Federation, self.Federation.id == self.Client.federation_id)
@@ -284,6 +287,7 @@ class CoordinatorPersistence:
 
     def start_round(self, round_number: int, model_version: str) -> None:
         with self._session() as db:
+            self.assert_fencing_token(db)
             round_id = f"{self.federation_id}_round{round_number}"
             row = db.get(self.Round, round_id)
             if row is None:
@@ -428,6 +432,7 @@ class CoordinatorPersistence:
         status: str = "PENDING",
     ) -> None:
         with self._session() as db:
+            self.assert_fencing_token(db)
             self._enqueue_in_session(
                 db,
                 {
@@ -471,6 +476,7 @@ class CoordinatorPersistence:
         before the corresponding UPDATE_SUBMISSION has been marked SUBMITTED.
         """
         with self._session() as db:
+            self.assert_fencing_token(db)
             now = datetime.now(UTC)
             stale_cutoff = now - timedelta(
                 seconds=int(os.getenv("BLOCKCHAIN_OUTBOX_PROCESSING_TIMEOUT_SECONDS", "120"))
@@ -530,6 +536,7 @@ class CoordinatorPersistence:
     ) -> None:
         max_attempts = max_attempts or int(os.getenv("BLOCKCHAIN_OUTBOX_MAX_ATTEMPTS", "8"))
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.BlockchainOutbox, event_id)
             if row is None:
                 return
@@ -543,6 +550,7 @@ class CoordinatorPersistence:
 
     def mark_blockchain_submitted(self, event_id: str, tx_hash: str) -> None:
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.BlockchainOutbox, event_id)
             if row is None:
                 return
@@ -553,6 +561,7 @@ class CoordinatorPersistence:
 
     def mark_blockchain_processed(self, event_id: str, tx_hash: str | None = None) -> None:
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.BlockchainOutbox, event_id)
             if row is None:
                 return
@@ -576,6 +585,7 @@ class CoordinatorPersistence:
     def mark_update_verified(self, update_id: str) -> None:
         """Mark a submitted update as VERIFIED after verification succeeds."""
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.Update, update_id)
             if row is not None and row.status == self.UpdateStatus.SUBMITTED:
                 row.status = self.UpdateStatus.VERIFIED
@@ -585,6 +595,7 @@ class CoordinatorPersistence:
     def rollback_unsubmitted_update(self, update_id: str) -> None:
         """Remove an unconfirmed update and its outbox rows if chain submission never occurred."""
         with self._session() as db:
+            self.assert_fencing_token(db)
             for outbox_id in (f"outbox_proof_{update_id}", f"outbox_update_{update_id}"):
                 outbox_row = db.get(self.BlockchainOutbox, outbox_id)
                 if outbox_row is not None and outbox_row.status != "SUBMITTED":
@@ -600,6 +611,7 @@ class CoordinatorPersistence:
     def record_aggregation(self, update_id: str) -> None:
         """Mark a submitted/verified update as aggregated into the global model."""
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.Update, update_id)
             if row is not None:
                 row.status = self.UpdateStatus.AGGREGATED
@@ -616,6 +628,7 @@ class CoordinatorPersistence:
     ) -> None:
         """Persist rejection metadata only; payloads are never copied to the DB."""
         with self._session() as db:
+            self.assert_fencing_token(db)
             round_id = f"{self.federation_id}_round{round_number}"
             row = db.get(self.Update, update_id)
             if row is None:
@@ -632,6 +645,7 @@ class CoordinatorPersistence:
     ) -> None:
         """Persist the aggregate artifact pointer used for restart validation."""
         with self._session() as db:
+            self.assert_fencing_token(db)
             artifact_id = f"{self.federation_id}_global_{round_number}"
             artifact = db.get(self.ModelArtifact, artifact_id)
             if artifact is None:
@@ -651,6 +665,7 @@ class CoordinatorPersistence:
     def complete_round(self, round_number: int) -> None:
         """Mark round aggregation complete, prior to or pending on-chain finalization."""
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.Round, f"{self.federation_id}_round{round_number}")
             if row is not None and row.status != self.RoundStatus.FINALIZED:
                 row.status = self.RoundStatus.COMPLETED
@@ -659,6 +674,7 @@ class CoordinatorPersistence:
     def finalize_round(self, round_number: int) -> None:
         """Mark round on-chain finalization confirmed with finalized_at timestamp."""
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.Round, f"{self.federation_id}_round{round_number}")
             if row is not None:
                 row.status = self.RoundStatus.FINALIZED
@@ -667,6 +683,7 @@ class CoordinatorPersistence:
 
     def save_recovery_state(self, round_number: int, state: dict) -> None:
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.Round, f"{self.federation_id}_round{round_number}")
             if row is not None:
                 row.recovery_state = json.dumps(state, sort_keys=True)

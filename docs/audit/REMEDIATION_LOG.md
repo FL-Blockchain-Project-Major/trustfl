@@ -299,3 +299,8 @@
 - **Branch**: `wp/1-env-release-gate`
 - **Changes**: Added Trivy `HIGH,CRITICAL` image vulnerability scan gate to `.github/workflows/publish.yml` (alongside `verify-ci-passed` job).
 - **Verification**: `ruff check .`, `tests/unit/test_env_s8_no_dev_default.py`, `tests/unit/test_env_s8_safety.py`, `npm --prefix apps/dashboard test`, `npm --prefix packages/contracts test` all passed.
+
+## WP2: S4 Coordinator Fencing Completed (2026-12-16)
+- **Branch**: `wp/2-s4-fencing`
+- **Changes**: Wired `self.assert_fencing_token(db)` into all 17 remaining state-mutating methods in `apps/coordinator/persistence.py` (`ensure_federation`, `register_client`, `heartbeat`, `start_round`, `enqueue_blockchain_event`, `claim_blockchain_events`, `mark_blockchain_retry`, `mark_blockchain_submitted`, `mark_blockchain_processed`, `mark_update_verified`, `rollback_unsubmitted_update`, `record_aggregation`, `record_rejection`, `record_global_model`, `complete_round`, `finalize_round`, `save_recovery_state`).
+- **Tests**: Added `tests/unit/test_coordinator_wp2_fencing_all_writes.py` (SQLite-backed substitute verifying all 20 mutating methods reject stale fencing tokens). Live 2-instance PostgreSQL test (`TRUSTFL_TEST_DATABASE_URL`) remains `BLOCKED-ON-HUMAN` in this sandbox (no local Postgres).
