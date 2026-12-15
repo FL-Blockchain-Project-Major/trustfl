@@ -3,7 +3,7 @@
 -r requirements.txt
 
 hatchling==1.33.0
-mypy==2.4.0
+mypy==2.4.1
 pip-audit==2.9.0
 pytest==9.1.1
 pytest-asyncio==1.4.0
