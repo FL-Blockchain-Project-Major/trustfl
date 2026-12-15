@@ -287,3 +287,15 @@
 - `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
 - `.venv/bin/python scripts/validate_deployment.py`: Passed
 - `.venv/bin/pytest -q` (Session 1-16 unit tests): 38 passed, 0 failed.
+
+## Sessions 17-21 Catch-Up (Merged to `main` via PR #1 `582854c`)
+- **Session 17 (`b8af4ca1`)**: Restored `_abort_locked` (R2), fixed `global_parameters == []` clipping & `MAX_CLIENT_WEIGHT_SHARE` (R1, R5), updated `test_restart_rejects_global_artifact_with_wrong_model_version` (R3), fixed `next build` (R4).
+- **Session 18 (`df7082ff`)**: Prevented S2 key-mismatch eviction in `apps/coordinator/network/server.py`; wired `assert_fencing_token` into `transition_round`, `record_update`, `fail_round` (S4).
+- **Session 19 (`fa01c1f2`)**: Fixed odd-node promotion in `packages/crypto/trustfl_crypto/merkle.py` (O1); wired `verify_vkey_sha256()` into `ZKPVerifier.__init__` (O4).
+- **Session 20 (`b9c8f6ec`)**: Fixed Helm `hpa.yaml`, `pdb.yaml`, `migration-job.yaml`, `prometheusrule.yaml`, `values.schema.json`.
+- **Session 21 (`ac386a73`)**: Wired `apply_client_dp` into `apps/client/network/agent.py` (O5, gated by `TRUSTFL_DP_ENABLED=true`).
+
+## WP1: Environment Safety and Release Gating (2026-12-15)
+- **Branch**: `wp/1-env-release-gate`
+- **Changes**: Added Trivy `HIGH,CRITICAL` image vulnerability scan gate to `.github/workflows/publish.yml` (alongside `verify-ci-passed` job).
+- **Verification**: `ruff check .`, `tests/unit/test_env_s8_no_dev_default.py`, `tests/unit/test_env_s8_safety.py`, `npm --prefix apps/dashboard test`, `npm --prefix packages/contracts test` all passed.
