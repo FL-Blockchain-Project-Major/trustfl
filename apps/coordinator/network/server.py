@@ -2145,7 +2145,27 @@ class _Handler(BaseHTTPRequestHandler):
         if length > self.MAX_BODY_BYTES:
             self._respond_json(413, {"error": "request body too large"})
             raise ValueError("request body too large")
-        raw = self.rfile.read(length) if length else b"{}"
+        from apps.coordinator.network.request_auth import read_body_with_deadline
+
+        try:
+            raw = (
+                read_body_with_deadline(
+                    self.rfile.read,
+                    length,
+                    max_bytes,
+                    total_timeout_seconds=float(
+                        os.getenv("COORDINATOR_READ_DEADLINE_SECONDS", "30.0")
+                    ),
+                )
+                if length
+                else b"{}"
+            )
+        except TimeoutError:
+            self._send_json(408, {"error": "request body read timed out"})
+            return
+        except (ValueError, EOFError) as exc:
+            self._send_json(400, {"error": str(exc)})
+            return
         try:
             data = json.loads(raw)
         finally:
