@@ -10,13 +10,20 @@ client = TestClient(app)
 
 
 def test_development_cors_defaults_are_localhost(monkeypatch):
-    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.setenv("ENVIRONMENT", "development")
     monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
 
     assert configured_cors_origins() == [
         "http://localhost:3000",
         "http://127.0.0.1:3000",
     ]
+
+
+def test_unset_environment_is_production_and_requires_cors(monkeypatch):
+    monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("CORS_ALLOWED_ORIGINS", raising=False)
+    with pytest.raises(RuntimeError, match="CORS_ALLOWED_ORIGINS"):
+        configured_cors_origins()
 
 
 def test_production_cors_requires_explicit_origins(monkeypatch):

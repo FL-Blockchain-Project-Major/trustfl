@@ -2,6 +2,7 @@ import os
 
 import pytest
 
+os.environ.setdefault("ENVIRONMENT", "development")
 
 @pytest.fixture(autouse=True)
 def _default_test_environment(monkeypatch):
