@@ -184,9 +184,27 @@ jobs:
           COORDINATOR_PRIVATE_KEY=0x1111111111111111111111111111111111111111111111111111111111111111 \
           docker compose -f docker-compose.published.yml config --quiet
 
+  # ── Release gate: require CI workflow success on the tagged commit ──────
+  verify-ci-passed:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Verify CI passed on tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          status="$(gh api "repos/${{ github.repository }}/actions/workflows/ci.yml/runs?head_sha=${{ github.sha }}&status=completed" \
+            --jq '[.workflow_runs[] | select(.conclusion == "success")] | length')"
+          if [[ "${status:-0}" -lt 1 ]]; then
+            echo "ERROR: CI workflow has not succeeded on commit ${{ github.sha }}"
+            exit 1
+          fi
+
   # ── Publish: build and push all four images to GHCR ─────────────────────
   publish:
-    needs: [docker-verify]
+    needs: [docker-verify, verify-ci-passed]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -253,6 +271,15 @@ jobs:
           cache-to: type=gha,mode=max
           provenance: true
           sbom: true
+
+      - name: Trivy image vulnerability scan
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2  # v0.28.0
+        with:
+          image-ref: "ghcr.io/${{ github.repository }}/${{ matrix.service }}@${{ steps.build.outputs.digest }}"
+          format: "table"
+          exit-code: "1"
+          ignore-unfixed: true
+          severity: "HIGH,CRITICAL"
       - name: Install Cosign
         uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
       - name: Sign and verify image digest
