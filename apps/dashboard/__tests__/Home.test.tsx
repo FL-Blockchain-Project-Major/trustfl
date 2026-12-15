@@ -42,4 +42,12 @@ describe("Dashboard Auth Middleware (S1)", () => {
     const res = await middleware(req);
     expect(res.status).toBe(200);
   });
+
+  it("returns 401 JSON for unauthenticated /api/ requests instead of redirecting", async () => {
+    const req = new NextRequest("http://localhost:3000/api/dashboard/federations/");
+    const res = await middleware(req);
+    expect(res.status).toBe(401);
+    const body = await res.json();
+    expect(body).toEqual({ detail: "Unauthorized" });
+  });
 });

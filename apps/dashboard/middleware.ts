@@ -82,6 +82,9 @@ export async function middleware(request: NextRequest) {
     if (!isProductionEnv() && process.env.ALLOW_UNAUTHENTICATED_DASHBOARD === "true") {
       return NextResponse.next();
     }
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ detail: "Unauthorized" }, { status: 401 });
+    }
     const loginUrl = new URL("/login", request.url);
     return NextResponse.redirect(loginUrl);
   }
@@ -89,6 +92,9 @@ export async function middleware(request: NextRequest) {
   const sessionCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value || "";
   const valid = await verifySessionTokenEdge(sessionCookie, dashboardKey);
   if (!valid) {
+    if (pathname.startsWith("/api/")) {
+      return NextResponse.json({ detail: "Unauthorized" }, { status: 401 });
+    }
     const loginUrl = new URL("/login", request.url);
     return NextResponse.redirect(loginUrl);
   }
