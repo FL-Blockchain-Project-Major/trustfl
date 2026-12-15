@@ -90,7 +90,7 @@ def _database_ready() -> bool:
 def _redis_ready() -> bool:
     url = os.getenv("REDIS_URL")
     if not url:
-        return os.getenv("ENVIRONMENT", "development").lower() == "development"
+        return os.getenv("ENVIRONMENT", "production").lower() == "development"
     try:
         import redis
 
@@ -107,7 +107,7 @@ def _redis_ready() -> bool:
 
 
 def _zkp_ready() -> bool:
-    if os.getenv("ENVIRONMENT", "development").lower() != "production":
+    if os.getenv("ENVIRONMENT", "production").lower() != "production":
         return True
     artifacts_dir = os.getenv("ZKP_ARTIFACTS_DIR", "").strip()
     verify_cmd = os.getenv("ZKP_VERIFY_COMMAND", "").strip()

@@ -159,7 +159,7 @@ class GlobalRateLimitMiddleware:
                 self._redis = redis.Redis.from_url(redis_url, decode_responses=True)
                 self._redis.ping()
             except Exception as exc:
-                if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                if os.getenv("ENVIRONMENT", "production").lower() == "production":
                     raise RuntimeError("REDIS_URL is configured but Redis is unavailable") from exc
                 logger.warning(
                     "Redis rate limiter unavailable; using development-only local limiter"

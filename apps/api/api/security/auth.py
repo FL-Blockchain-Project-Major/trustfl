@@ -25,7 +25,7 @@ def _configured() -> bool:
     return (
         value.lower() == "true"
         if value is not None
-        else os.getenv("ENVIRONMENT", "development").lower() != "development"
+        else os.getenv("ENVIRONMENT", "production").lower() != "development"
     )
 
 

@@ -36,7 +36,7 @@ class ProofService:
         if self.repo.get(payload.id):
             raise HTTPException(status.HTTP_409_CONFLICT, f"Proof '{payload.id}' already exists")
         if payload.proof is None or payload.public_signals is None:
-            if os.getenv("ENVIRONMENT", "development").lower() == "production":
+            if os.getenv("ENVIRONMENT", "production").lower() == "production":
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mandatory proof is missing")
         else:
             verifier = ZKPVerifier()
