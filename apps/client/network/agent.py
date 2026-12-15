@@ -133,7 +133,7 @@ class DistributedClientAgent:
         )
         validate_coordinator_endpoint(
             self.coordinator_url,
-            environment=os.getenv("ENVIRONMENT", "development"),
+            environment=os.getenv("ENVIRONMENT", "production"),
             ca_bundle=self.ca_bundle,
         )
         self.train_fn = train_fn
@@ -159,7 +159,7 @@ class DistributedClientAgent:
         if identity is not None:
             self.identity = identity
         else:
-            if os.getenv("ENVIRONMENT", "development").lower() == "production":
+            if os.getenv("ENVIRONMENT", "production").lower() == "production":
                 key_store = os.getenv("FL_KEY_STORE", "").lower()
                 if key_store == "environment":
                     self.identity = EnvironmentIdentityKeyStore().load(client_id)

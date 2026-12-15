@@ -222,7 +222,7 @@ class CoordinatorPersistence:
                 .one_or_none()
             )
             if row is None:
-                if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                if os.getenv("ENVIRONMENT", "production").lower() == "production":
                     raise PermissionError(
                         f"client {client_id} must be enrolled before coordinator registration"
                     )
@@ -236,7 +236,7 @@ class CoordinatorPersistence:
                 row, federation = row
                 if row.public_key_b64 and row.public_key_b64 != public_key:
                     raise ValueError(f"public key substitution rejected for client {client_id}")
-                if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                if os.getenv("ENVIRONMENT", "production").lower() == "production":
                     expires_at = row.key_expires_at
                     if expires_at is not None and expires_at.tzinfo is None:
                         expires_at = expires_at.replace(tzinfo=UTC)
@@ -268,7 +268,7 @@ class CoordinatorPersistence:
             )
             if row is not None:
                 row, federation = row
-                if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                if os.getenv("ENVIRONMENT", "production").lower() == "production":
                     expires_at = row.key_expires_at
                     if expires_at is not None and expires_at.tzinfo is None:
                         expires_at = expires_at.replace(tzinfo=UTC)

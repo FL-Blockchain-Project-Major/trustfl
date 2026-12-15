@@ -47,7 +47,7 @@ class ClientService:
             return existing
         if self.repo.get_by_public_key(payload.public_key_b64):
             raise HTTPException(status.HTTP_409_CONFLICT, "Public key is already enrolled")
-        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+        if os.getenv("ENVIRONMENT", "production").lower() == "production":
             try:
                 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -58,7 +58,7 @@ class ClientService:
                     status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid Ed25519 public key"
                 ) from None
         now = datetime.now(UTC)
-        production = os.getenv("ENVIRONMENT", "development").lower() == "production"
+        production = os.getenv("ENVIRONMENT", "production").lower() == "production"
         lifecycle = (
             ClientLifecycleStatus.PENDING
             if production or os.getenv("CLIENT_ENROLLMENT_AUTO_APPROVE", "true").lower() != "true"
@@ -156,7 +156,7 @@ class ClientService:
         duplicate = self.repo.get_by_public_key(public_key_b64)
         if duplicate and duplicate.id != client_id:
             raise HTTPException(status.HTTP_409_CONFLICT, "Public key is already enrolled")
-        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+        if os.getenv("ENVIRONMENT", "production").lower() == "production":
             try:
                 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
