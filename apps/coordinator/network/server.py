@@ -2152,7 +2152,7 @@ class _Handler(BaseHTTPRequestHandler):
                 read_body_with_deadline(
                     self.rfile.read,
                     length,
-                    max_bytes,
+                    int(os.getenv("COORDINATOR_MAX_BODY_BYTES", str(128 * 1024 * 1024))),
                     total_timeout_seconds=float(
                         os.getenv("COORDINATOR_READ_DEADLINE_SECONDS", "30.0")
                     ),
