@@ -29,11 +29,11 @@ def test_production_refuses_unsafe_switches(monkeypatch, env_vars):
 
 
 def test_client_agent_unset_environment_refuses_plain_http(monkeypatch):
-    from apps.client.network.agent import FederatedClientAgent
+    from apps.client.network.agent import DistributedClientAgent
 
     monkeypatch.delenv("ENVIRONMENT", raising=False)
     with pytest.raises(ValueError, match="Plain HTTP to 'http://coordinator:8100' is refused in production"):
-        FederatedClientAgent(
+        DistributedClientAgent(
             client_id="client_001",
             coordinator_url="http://coordinator:8100",
             train_fn=lambda *_args: ([], 1, {}),
