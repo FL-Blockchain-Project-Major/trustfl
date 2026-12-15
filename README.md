@@ -193,3 +193,7 @@ confirmation policy has been satisfied.
 ## 📜 License
 
 This project is licensed under the MIT License.
+
+## Threat Model & Privacy Boundary
+- **Coordinator visibility**: The coordinator sees client model updates in plaintext unless client-side differential privacy (`packages/crypto/trustfl_crypto/dp.py`) is explicitly enabled.
+- **Production fail-closed**: When `ENVIRONMENT` is unset, TrustFL defaults to `production` and refuses to start with insecure dev flags.

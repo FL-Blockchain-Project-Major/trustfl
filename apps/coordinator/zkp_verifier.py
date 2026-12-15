@@ -15,6 +15,19 @@ logger = logging.getLogger(__name__)
 FIELD_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617
 
 
+def verify_vkey_sha256(vkey_path: str, expected_sha256: str) -> None:
+    """Verify the ZKP verification key on disk matches the pinned SHA-256."""
+    import hashlib
+    from pathlib import Path
+
+    raw = Path(vkey_path).read_bytes()
+    actual = hashlib.sha256(raw).hexdigest()
+    if actual.lower() != expected_sha256.strip().lower():
+        raise RuntimeError(
+            f"ZKP verification key SHA-256 mismatch: expected {expected_sha256}, got {actual}"
+        )
+
+
 def field_from_text(value: str) -> str:
     import hashlib
 
@@ -43,6 +56,12 @@ class ZKPVerifier:
             self.timeout_seconds = float(timeout_seconds)
         if not self.command:
             raise RuntimeError("ZKP_VERIFY_COMMAND is required for mandatory proof verification")
+        vkey_path = os.getenv("ZKP_VKEY_PATH", "").strip()
+        vkey_sha256 = os.getenv("ZKP_VKEY_SHA256", "").strip()
+        if vkey_path and vkey_sha256:
+            verify_vkey_sha256(vkey_path, vkey_sha256)
+        elif vkey_path and os.getenv("ENVIRONMENT", "production").strip().lower() in ("production", "prod", "staging"):
+            raise RuntimeError("ZKP_VKEY_SHA256 is required in production when ZKP_VKEY_PATH is set")
 
     @staticmethod
     def _valid_public_signals(signals: Any) -> bool:

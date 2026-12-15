@@ -1,0 +1,22 @@
+{{- if and .Values.autoscaling .Values.autoscaling.api .Values.autoscaling.api.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "trustfl.fullname" . }}-api
+  labels:
+    app.kubernetes.io/component: api
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "trustfl.fullname" . }}-api
+  minReplicas: {{ .Values.autoscaling.api.minReplicas | default 2 }}
+  maxReplicas: {{ .Values.autoscaling.api.maxReplicas | default 10 }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.autoscaling.api.targetCPUUtilizationPercentage | default 70 }}
+{{- end }}

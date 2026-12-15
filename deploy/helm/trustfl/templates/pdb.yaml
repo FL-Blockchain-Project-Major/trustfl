@@ -1,0 +1,19 @@
+{{- if .Values.podDisruptionBudget }}
+{{- range $component := list "api" "dashboard" "coordinator" }}
+{{- $cfg := index $.Values.podDisruptionBudget $component }}
+{{- if and $cfg $cfg.enabled }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ include "trustfl.fullname" $ }}-{{ $component }}
+  labels:
+    app.kubernetes.io/component: {{ $component }}
+spec:
+  minAvailable: {{ $cfg.minAvailable | default 1 }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/component: {{ $component }}
+{{- end }}
+{{- end }}
+{{- end }}

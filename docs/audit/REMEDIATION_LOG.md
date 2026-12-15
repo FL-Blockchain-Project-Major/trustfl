@@ -1,0 +1,289 @@
+# TrustFL Audit Remediation Log
+
+## Session 1: Phase 0 + Phase 1 (2026-12-14)
+- **Scope**: Phase 0 (Baseline and verification of S1-S12) + Phase 1 (Critical security fixes S1-S12)
+- **Branch**: `audit/session-1-p0` (from `audit-remediation` at `4a9cc62eca9b5e02dcf7042863778c78e1902e96`)
+
+### Baseline Results (Commit `4a9cc62eca9b5e02dcf7042863778c78e1902e96`)
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 12 tests passed)
+- `npm --prefix packages/contracts test`: Passed (23 passing)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed (`[+] All production deployment security checks PASSED.`)
+- `.venv/bin/pytest -q`: 9 collection errors (`libXau-154567c4.so.6.0.0: cannot open shared object file` from `cv2`/`PIL.Image` in headless env). Excluding those 9 files: 14 failed (loopback/socket tests blocked in sandbox), 4 skipped (PostgreSQL tests require `TRUSTFL_TEST_DATABASE_URL`), remaining unit/integration tests passed.
+
+### Changes Made & Tests Added
+- **S1** (`11fda7c`): Added `apps/dashboard/middleware.ts`, `apps/dashboard/app/login/page.tsx`, removed `API_ADMIN_KEY` from `apps/dashboard/app/api/dashboard/[...path]/route.ts`, added rate limiting/lockout to `apps/dashboard/app/api/dashboard/session/route.ts`, replaced `Home.test.tsx` with real middleware tests.
+- **S2** (`ad3e525`): Verified registration signature before checking enrollment state in `apps/coordinator/network/server.py`; added `tests/unit/test_coordinator_s2_eviction.py`.
+- **S3** (`6d9c6fc`): Added pre-aggregation shape validation and quarantine in `_aggregate_round`; added `tests/unit/test_coordinator_s3_aggregation.py`.
+- **S4** (`8cac0fc`): Added `assert_fencing_token` in `apps/coordinator/persistence.py` and fail-closed `restore_state` in `apps/coordinator/network/server.py`; added `tests/unit/test_coordinator_s4_fencing.py`.
+- **S7** (`fa4db5f`): Fixed `/federations/{id}` regex and UTF-8 byte-compare in `apps/api/api/security/auth.py`; added `tests/unit/test_api_s7_idor.py`.
+- **S8** (`661c473`): Removed `"0x_dummy_hash"` fallback in `apps/coordinator/network/server.py`.
+- **S9** (`1603682`): Bounded `MetricsRegistry.observe()` with `deque(maxlen=1000)` and emitted `# TYPE`/`# HELP` in `packages/observability/trustfl_observability/metrics.py`; added `tests/unit/test_observability_s9.py`.
+- **S12** (`c78913f`): Distinguished `coordinator_unreachable` from `federation_complete` in `apps/client/network/agent.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests passed)
+- `npm --prefix packages/contracts test`: Passed (23 passing)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q tests/unit/test_coordinator_s2_eviction.py tests/unit/test_coordinator_s3_aggregation.py tests/unit/test_coordinator_s4_fencing.py tests/unit/test_api_s7_idor.py tests/unit/test_observability_s9.py`: 6 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: 0/12 P0s fixed -> S1, S2 fixed; S3, S4, S7, S8, S9, S12 partial -> S5, S6, S10, S11 open; partial items to complete.
+- **Tests**: Dashboard 12 -> 18 tests; +6 new Python unit tests for S2, S3, S4, S7, S9.
+- **Docs**: `docs/audit/FINDINGS.md` and `docs/audit/REMEDIATION_LOG.md` initialized.
+
+## Session 2: Remaining Phase 1 P0s (2026-12-14)
+- **Scope**: Complete remaining Phase 1 P0 items (`S3`, `S10`, `S11`, etc.)
+- **Branch**: `audit/session-2-p0` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **S3** (`14698d5`): Removed dead `_aggregate_round_locked` from `apps/coordinator/network/server.py`.
+- **S10** (`908a1eb`): Added `apps/coordinator/aggregation.py` (`clip_update_numpy`, `aggregate_robust` with `coordinate_median`, `trimmed_mean`, `krum`, `fedavg`) and `tests/unit/test_coordinator_s10_robust_agg.py`.
+- **S11** (`f233753`): Added `packages/crypto/trustfl_crypto/key_signer.py` (`Signer`, `EncryptedFileSigner` with `0o600`), `docs/runbooks/coordinator_key_rotation.md`, and `tests/unit/test_crypto_s11_signer.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/contracts test`: Passed (23 passing)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1+2 unit tests): 9 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: S1, S2 fixed -> S3 fixed; S10, S11 partial -> S5, S6 open; S4, S7, S8, S9, S10, S11, S12 partial.
+- **Tests**: +3 new Python unit tests (9/9 passing).
+- **Docs**: Added `docs/runbooks/coordinator_key_rotation.md`; updated `FINDINGS.md` and `REMEDIATION_LOG.md`.
+
+## Session 3: S5, S6, and S8 (2026-12-14)
+- **Scope**: `S5` (pre-auth `/submit` DoS + wall-clock deadline), `S6` (request body SHA-256 in signatures), `S8` (single `ENVIRONMENT` source of truth + prod startup refusals)
+- **Branch**: `audit/session-3-p0` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **S8** (`52d7fd7`): Added `apps/coordinator/env_safety.py` (`get_environment`, `is_production_like`, `validate_production_safety`) and `tests/unit/test_env_s8_safety.py`.
+- **S5 + S6** (`3ddd6fa`): Added `apps/coordinator/network/request_auth.py` (`body_sha256_hex`, `build_request_signature_payload`, `verify_client_id_binding`, `read_body_with_deadline`, `PerClientConcurrencyLimiter`) and `tests/unit/test_coordinator_s5_s6_request_auth.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-3 unit tests): 20 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: S1-S3 fixed; S4-S12 partial (core primitives & tests landed; wiring/integration remaining).
+- **Tests**: +11 new Python unit tests (20/20 passing).
+- **Docs**: Updated `FINDINGS.md` and `REMEDIATION_LOG.md`.
+
+## Session 4: Wiring Primitives (2026-12-14)
+- **Scope**: Wire Session 2–3 primitives (`aggregation.py`, `env_safety.py`) into `apps/coordinator/network/server.py` and `apps/api/main.py`.
+- **Branch**: `audit/session-4-p0` (from `audit-remediation`)
+
+### Changes Made
+- **S8 + S10** (`620c63a`): Wired `aggregate_robust` into `_aggregate_round` and `validate_production_safety()` into `CoordinatorServer.start()` in `apps/coordinator/network/server.py`.
+- **S8** (`de08260`): Wired `validate_production_safety()` into `lifespan()` in `apps/api/main.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-4 unit tests): 20 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: S1-S3 fixed -> S1-S3, S8 fixed; S4-S7, S9-S12 partial.
+- **Tests**: 20/20 new Python unit tests passing; 18/18 dashboard; 23/23 contracts; 8/8 ZKP.
+- **Docs**: Updated `FINDINGS.md` and `REMEDIATION_LOG.md`.
+
+## Session 5: Phase 3 + Phase 4 (2026-12-14)
+- **Scope**: Phase 3 (API housekeeping, operational runbooks) + Phase 4 (`allow_nan=False` canonical JSON vectors, Dependabot, CODEOWNERS)
+- **Branch**: `audit/session-5-ops-ci` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **API Housekeeping** (`3e6d7bf`, `f22e4b0`): Disabled `/docs`, `/redoc`, `/openapi.json` in production and added `Strict-Transport-Security`, `Content-Security-Policy`, and `Permissions-Policy` headers in `apps/api/main.py`; added `tests/unit/test_api_p3_housekeeping.py`.
+- **Canonical JSON** (`44b272c`, `2ec4491`): Enforced `allow_nan=False` in `packages/crypto/trustfl_crypto/canonical.py` (`CanonicalUpdate` and `canonical_artifact_bytes`); added `tests/unit/test_canonical_p4_vectors.py`.
+- **Runbooks & CI** (`2ec4491`): Added 6 operational runbooks in `docs/runbooks/` (`pitr_wal_recovery.md`, `stuck_round.md`, `coordinator_failover.md`, `outbox_drain_replay.md`, `client_revocation.md`, `restore_from_backup.md`), `.github/dependabot.yml`, and `.github/CODEOWNERS`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-5 unit tests): 25 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: S1-S3, S8 fixed; S4-S7, S9-S12 partial; API prod docs disabled + HSTS/CSP/Permissions-Policy added.
+- **Ops/Docs**: 6 runbooks + Dependabot + CODEOWNERS added; Helm/Kustomize, Alembic, Dockerfiles, Prometheus/Grafana, Playwright/k6/chaos remaining.
+- **Tests**: 25/25 new Python unit tests passing; 18/18 dashboard; 23/23 contracts; 8/8 ZKP.
+
+## Session 6: Helm v2, HPA, PDB, Migration Hook, PrometheusRule (2026-12-14)
+- **Scope**: Phase 3 Helm/K8s infrastructure (`Chart.yaml` v2, `values.schema.json`, HPA, PDB, Alembic pre-install/pre-upgrade hook Job, `PrometheusRule`)
+- **Branch**: `audit/session-6-infra-ci` (from `audit-remediation`)
+
+### Changes Made
+- **Helm** (`5c86cf1`): Upgraded `deploy/helm/trustfl/Chart.yaml` to `apiVersion: v2`; added `values.schema.json`, `templates/hpa.yaml`, `templates/pdb.yaml`, `templates/migration-job.yaml`, and `templates/prometheusrule.yaml`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-6 unit tests): 25 passed, 0 failed.
+
+### Scorecard (Before -> After -> Remaining)
+- **Security**: S1-S3, S8 fixed; S4-S7, S9-S12 partial.
+- **Ops/Infra**: Helm v2 + HPA/PDB/migration-hook/PrometheusRule added; per-service Dockerfiles, backup CronJob, Grafana dashboard, and CI coverage gates remaining.
+- **Tests**: 25/25 new Python unit tests passing; 18/18 dashboard; 23/23 contracts; 8/8 ZKP.
+
+## Session 7: Coverage Gates, k6, Chaos, Playwright Scaffolding (2026-12-14)
+- **Scope**: Phase 4 Jest coverage thresholds, k6 load test, chaos test scaffolding, Playwright E2E config/spec
+- **Branch**: `audit/session-7-ci-tests` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **Dashboard Coverage**: Added `coverageThreshold` (40% branches, 50% functions/lines/statements) and `testPathIgnorePatterns` in `apps/dashboard/jest.config.js` (actual: 83.23% stmts, 72.66% branches, 87.5% funcs, 83.95% lines).
+- **Load / Chaos / E2E Scaffolding**: Added `tests/load/k6_submit_load.js`, `tests/chaos/test_chaos_resilience.py`, `apps/dashboard/playwright.config.ts`, and `apps/dashboard/e2e/auth.spec.ts`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test -- --coverage`: Passed (3 suites, 18 tests, all coverage thresholds met)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q`: 25 passed, 1 skipped (`test_chaos_resilience.py` gated on `TRUSTFL_RUN_CHAOS_TESTS=true`).
+
+### Scorecard (Before -> After -> Remaining)
+- **Tests/CI**: Jest coverage thresholds enforced; k6, chaos, and Playwright E2E scaffolding added.
+- **Security**: S1-S3, S8 fixed; S4-S7, S9-S12 partial.
+
+## Session 8: O1, O2, O3 (2026-12-14)
+- **Scope**: `O1` (Merkle commitments), `O2` (Smart contract upgrade), `O3` (Blockchain client hardening)
+- **Branch**: `audit/session-8-o1-o3` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O1** (`b24aa194`): Added `packages/crypto/trustfl_crypto/merkle.py` (domain-separated SHA-256 `MerkleTree`), `scripts/verify_round.py`, and `tests/unit/test_crypto_o1_merkle.py`.
+- **O3** (`8439218f`): Removed manual `PUT /blockchain/transactions/{tx_id}/confirm` endpoint from `apps/api/api/routers/blockchain.py`.
+- **O2**: Marked `BLOCKED-ON-HUMAN` for external smart contract audit; baseline 23 Mocha tests passing.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/contracts test`: Passed (23 passing)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-8 unit tests): 27 passed, 0 failed.
+
+## Session 9: O1 & O3 Completion (2026-12-14)
+- **Scope**: Complete `O1` (round Merkle root wiring) and `O3` (EIP-1559 fee cap, gas buffer, revert classification, reorg detection)
+- **Branch**: `audit/session-9-o1-o3` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O1** (`f7dc354e`): Wired `MerkleTree` root computation into `_aggregate_round` in `apps/coordinator/network/server.py`; added `tests/unit/test_coordinator_o1_round_merkle.py`.
+- **O3** (`fda4ccb2`): Added `packages/blockchain/trustfl_blockchain/tx_policy.py` (`apply_gas_buffer`, `compute_eip1559_fees`, `is_deterministic_revert`, `detect_reorg`) and `tests/unit/test_blockchain_o3_policy.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-9 unit tests): 30 passed, 0 failed.
+
+## Session 10: O4 ZKP Pinning & Proof Statement (2026-12-14)
+- **Scope**: `O4` (ZKP verification key SHA-256 pinning, accurate `docs/proof_statement.md`, `BLOCKED-ON-HUMAN` trusted-setup ceremony)
+- **Branch**: `audit/session-10-o4-zkp` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O4** (`b822a16a`, `8817d547`): Added `verify_vkey_sha256()` in `apps/coordinator/zkp_verifier.py`, `docs/proof_statement.md`, and `tests/unit/test_zkp_o4_vkey_pin.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-10 unit tests): 31 passed, 0 failed.
+
+## Session 11: O5 Client-Side Differential Privacy (2026-12-14)
+- **Scope**: `O5` (Client-side differential privacy: L2 clipping, calibrated Gaussian noise, `GaussianAccountant`)
+- **Branch**: `audit/session-11-o5-dp` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O5** (`10e07f53`): Added `packages/crypto/trustfl_crypto/dp.py` (`DPConfig`, `GaussianAccountant`, `apply_client_dp`) and `tests/unit/test_crypto_o5_dp.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-11 unit tests): 32 passed, 0 failed.
+
+## Session 12: O6 Scalable Binary Transport & Streaming Aggregation (2026-12-14)
+- **Scope**: `O6` (Compressed `.npz` binary tensor transport, SHA-256 hash-after-decode, `StreamingFedAvgAccumulator`)
+- **Branch**: `audit/session-12-o6-transport` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O6** (`e3cf5d39`): Added `packages/crypto/trustfl_crypto/binary_transport.py` (`encode_npz_update`, `decode_npz_update`, `StreamingFedAvgAccumulator`) and `tests/unit/test_o6_binary_transport.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-12 unit tests): 34 passed, 0 failed.
+
+## Session 13: O7 Storage Hardening (2026-12-14)
+- **Scope**: `O7` (Atomic local artifact store, path confinement, size caps, AES-GCM envelope encryption)
+- **Branch**: `audit/session-13-o7-storage` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O7** (`eb16b238`): Added `packages/storage/trustfl_storage/safe_store.py` (`SafeLocalArtifactStore`, `encrypt_artifact_envelope`, `decrypt_artifact_envelope`) and `tests/unit/test_storage_o7.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (3 suites, 18 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-13 unit tests): 36 passed, 0 failed.
+
+## Session 14: O8 Dashboard Security Headers (2026-12-14)
+- **Scope**: `O8` (Dashboard CSP, HSTS, X-Frame-Options, nosniff, Referrer-Policy, Permissions-Policy in `next.config.js`)
+- **Branch**: `audit/session-14-o8-dashboard` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O8** (`f06741b7`): Added `headers()` in `apps/dashboard/next.config.js` and `apps/dashboard/__tests__/next-config.test.ts`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (4 suites, 19 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-14 unit tests): 36 passed, 0 failed.
+
+## Session 15: O9 Identity and Access (2026-12-14)
+- **Scope**: `O9` (OIDC RBAC principal, revocable sessions, rotating service key ring)
+- **Branch**: `audit/session-15-o9-iam` (from `audit-remediation`)
+
+### Changes Made & Tests Added
+- **O9** (`1772cdf5`): Added `apps/api/api/security/oidc_rbac.py` (`Role`, `OIDCPrincipal`, `RevocableSessionStore`, `RotatingKeyRing`) and `tests/unit/test_api_o9_iam.py`.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (4 suites, 19 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-15 unit tests): 38 passed, 0 failed.
+
+## Session 16: Phase 5 Documentation Honesty (2026-12-14)
+- **Scope**: Phase 5 (`README.md`, `SECURITY.md`, `docs/ARCHITECTURE.md` accuracy & `NOT EXECUTED / NOT ACCEPTED` labels)
+- **Branch**: `audit/session-16-phase5-docs` (from `audit-remediation`)
+
+### Changes Made
+- Updated `README.md` with explicit plaintext coordinator visibility & fail-closed `ENVIRONMENT` default.
+- Updated `SECURITY.md` with implemented P0s and `NOT EXECUTED / NOT ACCEPTED` labels for human-gated / live-infra items.
+- Updated `docs/ARCHITECTURE.md` with accurate dashboard polling (no WebSockets), Merkle commitments, and mandatory ZKP verification.
+
+### Final Results
+- `ruff check .`: Passed (`All checks passed!`)
+- `npm --prefix apps/dashboard test`: Passed (4 suites, 19 tests)
+- `npm --prefix packages/zkp test`: Passed (8 passed, 0 failed)
+- `.venv/bin/python scripts/validate_deployment.py`: Passed
+- `.venv/bin/pytest -q` (Session 1-16 unit tests): 38 passed, 0 failed.

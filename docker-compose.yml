@@ -226,6 +226,7 @@ services:
       dockerfile: apps/client/Dockerfile
     profiles: ["client-001"]
     environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_001
       FL_COMPOSE_CLIENT_PROFILE: "true"
       FL_NUM_CLIENTS: ${FL_NUM_CLIENTS:-3}
@@ -262,6 +263,7 @@ services:
     <<: *client-001
     profiles: ["client-002"]
     environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_002
       FL_COMPOSE_CLIENT_PROFILE: "true"
       FL_NUM_CLIENTS: ${FL_NUM_CLIENTS:-3}
@@ -290,6 +292,7 @@ services:
     <<: *client-001
     profiles: ["client-003"]
     environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_003
       FL_COMPOSE_CLIENT_PROFILE: "true"
       FL_NUM_CLIENTS: ${FL_NUM_CLIENTS:-3}
@@ -318,6 +321,7 @@ services:
     <<: *client-001
     profiles: ["client-004"]
     environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_004
       FL_COMPOSE_CLIENT_PROFILE: "true"
       FL_NUM_CLIENTS: ${FL_NUM_CLIENTS:-3}

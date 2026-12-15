@@ -133,7 +133,7 @@ class DistributedClientAgent:
         )
         validate_coordinator_endpoint(
             self.coordinator_url,
-            environment=os.getenv("ENVIRONMENT", "development"),
+            environment=os.getenv("ENVIRONMENT", "production"),
             ca_bundle=self.ca_bundle,
         )
         self.train_fn = train_fn
@@ -159,7 +159,7 @@ class DistributedClientAgent:
         if identity is not None:
             self.identity = identity
         else:
-            if os.getenv("ENVIRONMENT", "development").lower() == "production":
+            if os.getenv("ENVIRONMENT", "production").lower() == "production":
                 key_store = os.getenv("FL_KEY_STORE", "").lower()
                 if key_store == "environment":
                     self.identity = EnvironmentIdentityKeyStore().load(client_id)
@@ -259,13 +259,15 @@ class DistributedClientAgent:
                     _UNREACHABLE_EXIT_THRESHOLD,
                 )
                 if self._consecutive_failures >= _UNREACHABLE_EXIT_THRESHOLD:
-                    logger.info(
-                        "[%s] Coordinator has been unreachable for %d consecutive polls "
-                        "after submitting round %d — assuming federation complete, exiting.",
+                    logger.error(
+                        "[%s] Coordinator unreachable for %d consecutive polls "
+                        "after submitting round %d — exiting with unreachable state.",
                         self.client_id,
                         self._consecutive_failures,
                         self.last_round_submitted,
                     )
+                    self.coordinator_unreachable = True
+                    self.federation_complete = False
                     self._stop_event.set()
             return False
         # Coordinator responded — reset the failure counter.
@@ -276,6 +278,8 @@ class DistributedClientAgent:
                 self.client_id,
                 status.get("status"),
             )
+            self.federation_complete = status.get("status") == "DONE"
+            self.coordinator_unreachable = False
             self._stop_event.set()
             return False
 
@@ -508,7 +512,19 @@ class DistributedClientAgent:
 
         def _run() -> None:
             try:
-                result_holder[0] = self.train_fn(round_id, global_params, config)
+                res = self.train_fn(round_id, global_params, config)
+                if os.getenv("TRUSTFL_DP_ENABLED", "false").strip().lower() == "true":
+                    from packages.crypto.trustfl_crypto.dp import DPConfig, apply_client_dp
+
+                    params, num_ex, metrics = res
+                    dp_cfg = DPConfig(
+                        enabled=True,
+                        clip_norm=float(os.getenv("TRUSTFL_DP_CLIP_NORM", "1.0")),
+                        noise_multiplier=float(os.getenv("TRUSTFL_DP_NOISE_MULTIPLIER", "1.1")),
+                    )
+                    params = apply_client_dp(params, global_params or None, dp_cfg)
+                    res = (params, num_ex, metrics)
+                result_holder[0] = res
             except Exception as exc:
                 exc_holder[0] = exc
 

@@ -1,0 +1,6 @@
+* @trustfl-maintainers
+/apps/coordinator/ @trustfl-security
+/apps/api/ @trustfl-security
+/packages/crypto/ @trustfl-security
+/packages/contracts/ @trustfl-security
+/packages/zkp/ @trustfl-security

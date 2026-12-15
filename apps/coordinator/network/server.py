@@ -275,7 +275,7 @@ class CoordinatorState:
         self.require_zkp = (
             require_zkp
             if require_zkp is not None
-            else os.getenv("ENVIRONMENT", "development").lower() == "production"
+            else os.getenv("ENVIRONMENT", "production").lower() == "production"
         )
         self.zkp_verifier = zkp_verifier
         if self.require_zkp and self.zkp_verifier is None:
@@ -299,6 +299,7 @@ class CoordinatorState:
 
         # cid → update dict (for the current round)
         self.pending_updates: dict[str, dict[str, Any]] = {}
+        self.quarantined_updates: dict[str, dict[str, Any]] = {}
         self._inflight_updates: set[str] = set()
         self._inflight_nonces: set[str] = set()
         self._inflight_registrations: set[str] = set()
@@ -323,7 +324,7 @@ class CoordinatorState:
         self._monitor_wakeup = threading.Event()
         if self.persistence:
             try:
-                restored = self.persistence.restore_state()
+                restored = self.persistence.restore_state() or {}
                 self.current_round = int(restored.get("current_round", 0))
                 self.registered_clients = restored.get("registered_clients", {})
                 for cid, info in self.registered_clients.items():
@@ -402,8 +403,9 @@ class CoordinatorState:
                 )
             except Exception:
                 logger.exception(
-                    "Coordinator state recovery failed; refusing to infer lifecycle state"
+                    "Coordinator state recovery failed; refusing to serve with partial state"
                 )
+                raise
 
     # ------------------------------------------------------------------
     # Helpers
@@ -439,7 +441,7 @@ class CoordinatorState:
             existing = self.registered_clients.get(cid)
             if existing and existing.get("pubkey") != pubkey:
                 if (
-                    os.getenv("ENVIRONMENT", "development").lower() != "production"
+                    os.getenv("ENVIRONMENT", "production").lower() != "production"
                     or not self.persistence
                     or not hasattr(self.persistence, "authorized_client")
                 ):
@@ -778,7 +780,7 @@ class CoordinatorState:
                     return False
                 verified = True
 
-            if os.getenv("ENVIRONMENT", "development").lower() == "production":
+            if os.getenv("ENVIRONMENT", "production").lower() == "production":
                 if not self.persistence or not hasattr(self.persistence, "authorized_client"):
                     logger.error("Production update has no authoritative client store")
                     return False
@@ -804,7 +806,10 @@ class CoordinatorState:
                     return False
 
             try:
+                import hashlib
+
                 artifact_data = canonical_artifact_bytes(parameters, num_examples, metrics)
+                computed_artifact_hash = hashlib.sha256(artifact_data).hexdigest()
                 stored_artifact = (
                     self.storage_client.save_artifact(
                         artifact_data, str(round_id), round_id, cid, update_id
@@ -813,11 +818,12 @@ class CoordinatorState:
                     else None
                 )
                 del artifact_data
-                artifact_hash = (
-                    stored_artifact.sha256_hash
-                    if stored_artifact
-                    else (metadata["artifact_hash"] if metadata else "0x_dummy_hash")
-                )
+                if stored_artifact:
+                    artifact_hash = stored_artifact.sha256_hash
+                elif metadata and metadata.get("artifact_hash"):
+                    artifact_hash = metadata["artifact_hash"]
+                else:
+                    artifact_hash = computed_artifact_hash
                 if (
                     metadata
                     and metadata.get("artifact_hash")
@@ -927,7 +933,7 @@ class CoordinatorState:
                 self._audit_rejection(update_id, cid, round_id, nonce, "sha256:rejected", reason)
                 return False
 
-            if os.getenv("ENVIRONMENT", "development").lower() == "production":
+            if os.getenv("ENVIRONMENT", "production").lower() == "production":
                 committed, should_aggregate = self._commit_pending_update(
                     cid,
                     round_id,
@@ -1186,7 +1192,7 @@ class CoordinatorState:
             return False
 
         message = _wire_message("trustfl-request-v1", cid, method, path, timestamp, nonce)
-        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+        if os.getenv("ENVIRONMENT", "production").lower() == "production":
             if not self.persistence or not hasattr(self.persistence, "authorized_client"):
                 logger.error("Production request authorization has no authoritative client store")
                 return False
@@ -1265,8 +1271,12 @@ class CoordinatorState:
         if not cid or not public_key_b64 or not nonce or not signature:
             return False
         message = _wire_message("trustfl-registration-v1", cid, public_key_b64, nonce)
+        # S2: Verify proof of possession (signature) BEFORE touching enrollment state
+        # so an unauthenticated or forged /register request can never evict an active client.
+        if not _verify_public_key_signature(public_key_b64, message, signature):
+            return False
         now = time.time()
-        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+        if os.getenv("ENVIRONMENT", "production").lower() == "production":
             if not self.persistence or not hasattr(self.persistence, "authorized_client"):
                 logger.error("Production registration has no authoritative client store")
                 return False
@@ -1279,7 +1289,7 @@ class CoordinatorState:
                         self._deactivate_local_identity(cid, authorization.lifecycle)
                         return False
                     if not hmac.compare_digest(authorization.public_key_b64, public_key_b64):
-                        self._deactivate_local_identity(cid, "PENDING")
+                        logger.warning("Registration public key mismatch for client %s; ignoring without evicting", cid)
                         return False
                     return self._verify_registration_signature(
                         cid,
@@ -1319,7 +1329,7 @@ class CoordinatorState:
         now: float,
         consume_nonce=None,
     ) -> bool:
-        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+        if os.getenv("ENVIRONMENT", "production").lower() == "production":
             if not callable(consume_nonce):
                 logger.error("Production authorization has no persistent replay store")
                 return False
@@ -1527,13 +1537,87 @@ class CoordinatorState:
             # summation is not associative). This ensures reproducible results regardless of
             # client submission order.
             updates.sort(key=lambda u: u.get("client_id", u.get("update_id", "")))
-            parameters = _fedavg(updates, ref_params)
+            # S3: Validate shapes across all pending updates before aggregation;
+            # quarantine offending updates instead of wedging the round.
+            import numpy as np
+
+            expected_shapes: list[tuple[int, ...]] | None = None
+            if ref_params:
+                expected_shapes = [np.asarray(layer).shape for layer in ref_params]
+            valid_updates: list[dict[str, Any]] = []
+            for upd in updates:
+                cid = str(upd.get("client_id", upd.get("update_id", "unknown")))
+                params = upd.get("parameters")
+                if not isinstance(params, list):
+                    self.quarantined_updates[cid] = {
+                        "round": round_id,
+                        "reason": "invalid_parameters_type",
+                    }
+                    logger.warning("Quarantined update from %s in round %d: parameters not a list", cid, round_id)
+                    continue
+                try:
+                    shapes = [np.asarray(layer).shape for layer in params]
+                except Exception:
+                    self.quarantined_updates[cid] = {
+                        "round": round_id,
+                        "reason": "unreadable_parameter_shapes",
+                    }
+                    logger.warning("Quarantined update from %s in round %d: unreadable shapes", cid, round_id)
+                    continue
+                if expected_shapes is None:
+                    expected_shapes = shapes
+                if shapes != expected_shapes:
+                    self.quarantined_updates[cid] = {
+                        "round": round_id,
+                        "reason": f"shape_mismatch: expected {expected_shapes}, got {shapes}",
+                    }
+                    logger.warning(
+                        "Quarantined update from %s in round %d: shape mismatch (%s != %s)",
+                        cid,
+                        round_id,
+                        shapes,
+                        expected_shapes,
+                    )
+                    continue
+                valid_updates.append(upd)
+            updates = valid_updates
+            if len(updates) < self.min_clients:
+                if self.persistence:
+                    self.persistence.fail_round(round_id)
+                with self.lock:
+                    if self.current_round == round_id:
+                        record = {
+                            "round": round_id,
+                            "num_successful_clients": len(updates),
+                            "timed_out": timed_out,
+                            "status": "FAILED",
+                            "reason": "quorum_lost_after_shape_validation",
+                            "metrics": _avg_metrics([u["metrics"] for u in updates]),
+                        }
+                        self.pending_updates.clear()
+                        self._advance_round_locked(finalize=False, record=record)
+                return
+            from apps.coordinator.aggregation import aggregate_robust
+            from packages.crypto.trustfl_crypto.merkle import MerkleTree
+
+            parameters = aggregate_robust(
+                updates,
+                ref_params,
+                method=os.getenv("TRUSTFL_AGGREGATION_METHOD", "fedavg"),
+                clip_norm=float(os.getenv("TRUSTFL_CLIP_NORM", "10.0")),
+            )
             model_version = hash_parameters(parameters)
+            update_hashes = [
+                str(u.get("artifact_hash") or u.get("update_id") or u.get("client_id", ""))
+                for u in updates
+            ]
+            merkle_root = MerkleTree(update_hashes).root_hex
             if self.persistence:
                 self.persistence.transition_round(round_id, {"AGGREGATING"}, "COMMITTING")
             commit_state: dict[str, Any] = {
                 "round_id": round_id,
                 "parameters": parameters,
+                "merkle_root": merkle_root,
                 "model_version": model_version,
                 "update_ids": [u["update_id"] for u in updates if u.get("update_id")],
                 "artifact_saved": False,
@@ -1806,95 +1890,6 @@ class CoordinatorState:
                 except (OSError, ValueError):
                     pass
         return True
-
-    def _aggregate_round_locked(self, timed_out: bool = False) -> None:
-        """Run FedAvg over pending_updates and advance the round counter."""
-        aggregation_started = time.perf_counter()
-        observability_metrics.inc("trustfl_round_aggregations_total", {"status": "started"})
-        updates = list(self.pending_updates.values())
-        quorum_met = len(updates) >= self.min_clients
-        if not quorum_met:
-            record = {
-                "round": self.current_round,
-                "num_successful_clients": len(updates),
-                "timed_out": timed_out,
-                "status": "FAILED",
-                "metrics": _avg_metrics([u["metrics"] for u in updates]),
-            }
-            logger.error(
-                "Round %d failed quorum: %d < %d",
-                self.current_round,
-                len(updates),
-                self.min_clients,
-            )
-            if self.persistence:
-                self.persistence.fail_round(self.current_round)
-            observability_metrics.inc("trustfl_round_aggregations_total", {"status": "failed"})
-            observability_metrics.observe(
-                "trustfl_round_aggregation_seconds", time.perf_counter() - aggregation_started
-            )
-            if len(self.active_clients) < self.min_clients:
-                self._abort_locked(
-                    f"Quorum lost in round {self.current_round}: "
-                    f"{len(self.active_clients)} active clients"
-                    f" < {self.min_clients} required",
-                    record=record,
-                )
-                return
-            self._advance_round_locked(finalize=False, record=record)
-            return
-        try:
-            self.global_parameters = _fedavg(updates, self.global_parameters)
-        except (TypeError, ValueError, OverflowError) as exc:
-            # Defense in depth: malformed in-memory data can never wedge monitor_tick.
-            logger.exception("Round %d aggregation rejected: %s", self.current_round, exc)
-            self.round_history.append(
-                {
-                    "round": self.current_round,
-                    "num_successful_clients": 0,
-                    "timed_out": timed_out,
-                    "status": "FAILED",
-                    "metrics": {},
-                }
-            )
-            if self.persistence:
-                self.persistence.fail_round(self.current_round)
-            observability_metrics.inc("trustfl_round_aggregations_total", {"status": "failed"})
-            observability_metrics.observe(
-                "trustfl_round_aggregation_seconds", time.perf_counter() - aggregation_started
-            )
-            self._advance_round_locked(finalize=False)
-            return
-        if updates:
-            for u in updates:
-                update_id = u.get("update_id")
-                if update_id:
-                    if self.blockchain_client:
-                        self.blockchain_client.record_aggregation(update_id)
-                    if self.persistence and hasattr(self.persistence, "record_aggregation"):
-                        self.persistence.record_aggregation(update_id)
-        else:
-            logger.warning("No updates to aggregate for round %d", self.current_round)
-
-        record = {
-            "round": self.current_round,
-            "num_successful_clients": len(updates),
-            "timed_out": timed_out,
-            "metrics": _avg_metrics([u["metrics"] for u in updates]),
-        }
-        self.round_history.append(record)
-        logger.info(
-            "Round %d aggregated: %d clients, timed_out=%s",
-            self.current_round,
-            len(updates),
-            timed_out,
-        )
-        observability_metrics.inc("trustfl_round_aggregations_total", {"status": "completed"})
-        observability_metrics.observe(
-            "trustfl_round_aggregation_seconds", time.perf_counter() - aggregation_started
-        )
-
-        self._advance_round_locked()
 
     def _abort_locked(
         self,
@@ -2206,7 +2201,7 @@ class _Handler(BaseHTTPRequestHandler):
         # The allowlist binds approved client IDs. The shared API database
         # authoritatively binds the currently active key, allowing controlled
         # key rotation without trusting a stale allowlist key value.
-        if os.getenv("ENVIRONMENT", "development").lower() == "production":
+        if os.getenv("ENVIRONMENT", "production").lower() == "production":
             return self.state.verify_registration_proof(cid, str(pubkey), nonce, signature)
         if not hmac.compare_digest(expected_key, str(pubkey)):
             return False
@@ -2343,6 +2338,9 @@ class CoordinatorServer:
     # ------------------------------------------------------------------
 
     def start(self) -> None:
+        from apps.coordinator.env_safety import validate_production_safety
+
+        validate_production_safety()
         """Start HTTP + monitor threads (non-blocking)."""
         self._http_thread = threading.Thread(
             target=self._serve_http, daemon=True, name="coord-http"

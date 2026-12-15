@@ -25,7 +25,7 @@ def _configured() -> bool:
     return (
         value.lower() == "true"
         if value is not None
-        else os.getenv("ENVIRONMENT", "development").lower() != "development"
+        else os.getenv("ENVIRONMENT", "production").lower() != "development"
     )
 
 
@@ -45,7 +45,7 @@ def authenticate(request: Request) -> AuthContext:
         (
             candidate
             for candidate, expected in keys.items()
-            if expected and hmac.compare_digest(supplied, expected)
+            if expected and hmac.compare_digest(supplied.encode("utf-8"), expected.encode("utf-8"))
         ),
         None,
     )
@@ -61,8 +61,12 @@ def require_permission(permission: str):
         context = authenticate(request)
         if context.role != "admin" and context.role != permission:
             raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient permission")
-        match = re.search(r"/federation/([^/]+)", request.url.path)
-        if match and not context.can_access_federation(match.group(1)):
+        fed_id = request.path_params.get("federation_id")
+        if not fed_id:
+            match = re.search(r"/federations?/([^/]+)", request.url.path)
+            if match:
+                fed_id = match.group(1)
+        if fed_id and not context.can_access_federation(str(fed_id)):
             raise HTTPException(status.HTTP_404_NOT_FOUND, "Resource not found")
         return context
 

@@ -1,0 +1,27 @@
+{{- if and .Values.monitoring .Values.monitoring.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: {{ include "trustfl.fullname" . }}-alerts
+  labels:
+    release: prometheus
+spec:
+  groups:
+    - name: trustfl.rules
+      rules:
+        - alert: TrustFLTargetDown
+          expr: up == 0
+          for: 2m
+          labels:
+            severity: critical
+        - alert: TrustFLHigh5xxRate
+          expr: sum(rate(http_requests_total{status=~"5.."}[5m])) / sum(rate(http_requests_total[5m])) > 0.05
+          for: 5m
+          labels:
+            severity: critical
+        - alert: TrustFLAuthFailureSpike
+          expr: sum(rate(http_requests_total{status=~"401|403"}[5m])) > 10
+          for: 5m
+          labels:
+            severity: warning
+{{- end }}

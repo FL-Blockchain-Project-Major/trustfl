@@ -774,7 +774,18 @@ jobs:
           done
 
           echo "Verifying dashboard..."
-          dashboard="$(curl --fail --silent --show-error --location -H "Authorization: Bearer ${DASHBOARD_ACCESS_KEY}" "http://localhost:3000/api/dashboard/federations/")"
+          code="$(curl -s -o /dev/null -w '%{http_code}' http://localhost:3000/api/dashboard/federations)"
+          [[ "$code" == "401" ]] || { echo "dashboard API must reject unauthenticated with 401: $code"; exit 1; }
+
+          jar="$(mktemp)"
+          curl --fail --silent --show-error -c "$jar" \
+            -H 'Content-Type: application/json' \
+            -d "{\"key\":\"${DASHBOARD_ACCESS_KEY}\"}" \
+            http://localhost:3000/api/dashboard/session >/dev/null
+
+          dashboard="$(curl --fail --silent --show-error -b "$jar" \
+            http://localhost:3000/api/dashboard/federations)"
+          rm -f "$jar"
 
           unauthenticated="$(curl --silent --show-error --location -o /dev/null -w '%{http_code}' http://localhost:8000/federations/)"
           [[ "$unauthenticated" == "401" ]] || { echo "Expected unauthenticated API request to return 401, got $unauthenticated"; exit 1; }

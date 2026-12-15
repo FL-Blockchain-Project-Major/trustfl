@@ -283,7 +283,7 @@ run_test() {
   local dashboard
   dashboard="$(curl --fail --silent --show-error --location \
     -H "Authorization: Bearer ${DASHBOARD_ACCESS_KEY}" \
-    "http://localhost:3000/api/dashboard/federations/")"
+    "http://localhost:3000/api/dashboard/federations")"
   python3 - "$dashboard" <<'PY'
 import json, sys
 payload = json.loads(sys.argv[1])

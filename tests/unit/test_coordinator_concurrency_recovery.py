@@ -6,6 +6,8 @@ import json
 import threading
 import time
 
+import pytest
+
 from apps.coordinator.network.server import CoordinatorState
 from packages.crypto.trustfl_crypto.canonical import hash_parameters
 
@@ -101,7 +103,7 @@ def test_restart_rejects_global_artifact_with_wrong_model_version():
             "model_version": "sha256:wrong",
         },
     }
-    restored = CoordinatorState(
-        persistence=RecoveryPersistence(state), storage_client=MemoryStorage(b"[[1.0]]")
-    )
-    assert restored.global_parameters == []
+    with pytest.raises(ValueError, match="model version"):
+        CoordinatorState(
+            persistence=RecoveryPersistence(state), storage_client=MemoryStorage(b"[[1.0]]")
+        )

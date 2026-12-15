@@ -19,4 +19,5 @@ paths = [
     '''tests/integration/distributed/test_phase13_production_acceptance\.py''',
     '''tests/integration/blockchain_fl/test_fl_blockchain\.py''',
     '''tests/integration/ha_dr/test_phase14_ha_dr\.py''',
+    '''tests/unit/test_env_s8_safety\.py''',
 ]

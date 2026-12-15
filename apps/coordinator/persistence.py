@@ -170,9 +170,26 @@ class CoordinatorPersistence:
                     row.holder_id = self.holder_id
                     row.expires_at = now + timedelta(seconds=ttl_seconds)
                 db.commit()
+                self.fencing_token = int(row.fencing_token)
                 return True
         except IntegrityError:
             return False
+
+    def assert_fencing_token(self, db) -> None:
+        """Verify that this coordinator still holds the active fencing token."""
+        expected = getattr(self, "fencing_token", None)
+        if expected is None:
+            return
+        row = (
+            db.query(self.CoordinatorLease)
+            .filter(self.CoordinatorLease.federation_id == self.federation_id)
+            .one_or_none()
+        )
+        if row is None or row.holder_id != self.holder_id or int(row.fencing_token) != int(expected):
+            raise RuntimeError(
+                f"Stale coordinator fencing token (expected={expected}, "
+                f"actual={getattr(row, 'fencing_token', None)}, holder={getattr(row, 'holder_id', None)})"
+            )
 
     def release_lease(self) -> None:
         with self._session() as db:
@@ -205,7 +222,7 @@ class CoordinatorPersistence:
                 .one_or_none()
             )
             if row is None:
-                if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                if os.getenv("ENVIRONMENT", "production").lower() == "production":
                     raise PermissionError(
                         f"client {client_id} must be enrolled before coordinator registration"
                     )
@@ -219,7 +236,7 @@ class CoordinatorPersistence:
                 row, federation = row
                 if row.public_key_b64 and row.public_key_b64 != public_key:
                     raise ValueError(f"public key substitution rejected for client {client_id}")
-                if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                if os.getenv("ENVIRONMENT", "production").lower() == "production":
                     expires_at = row.key_expires_at
                     if expires_at is not None and expires_at.tzinfo is None:
                         expires_at = expires_at.replace(tzinfo=UTC)
@@ -251,7 +268,7 @@ class CoordinatorPersistence:
             )
             if row is not None:
                 row, federation = row
-                if os.getenv("ENVIRONMENT", "development").lower() == "production":
+                if os.getenv("ENVIRONMENT", "production").lower() == "production":
                     expires_at = row.key_expires_at
                     if expires_at is not None and expires_at.tzinfo is None:
                         expires_at = expires_at.replace(tzinfo=UTC)
@@ -306,6 +323,7 @@ class CoordinatorPersistence:
             "RECOVERY_REQUIRED": {"COLLECTING", "VALIDATING", "FAILED"},
         }
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.Round, f"{self.federation_id}_round{round_number}")
             if row is None or row.status.value not in expected:
                 return False
@@ -331,6 +349,7 @@ class CoordinatorPersistence:
         blockchain_events: list[dict] | None = None,
     ) -> None:
         with self._session() as db:
+            self.assert_fencing_token(db)
             round_id = f"{self.federation_id}_round{round_number}"
             row = db.get(self.Update, update_id)
             if row is not None:
@@ -656,6 +675,7 @@ class CoordinatorPersistence:
     def fail_round(self, round_number: int) -> None:
         """Persist a quorum/aggregation failure without falsely finalizing it."""
         with self._session() as db:
+            self.assert_fencing_token(db)
             row = db.get(self.Round, f"{self.federation_id}_round{round_number}")
             if row is not None:
                 row.status = self.RoundStatus.FAILED
