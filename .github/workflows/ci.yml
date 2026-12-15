@@ -160,7 +160,7 @@ jobs:
       - name: Scan workflows with zizmor
         run: zizmor --persona pedantic --min-severity low .github/workflows
       - name: Scan repository filesystem with Trivy
-        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78
         with:
           scan-type: fs
           scan-ref: .
@@ -172,7 +172,7 @@ jobs:
           trivy-config: trivy.yaml
           trivyignores: .trivyignore.yaml
       - name: Scan Helm chart with Trivy
-        uses: aquasecurity/trivy-action@38b337fff0a2f984d5be173c99e3f633438167ec
+        uses: aquasecurity/trivy-action@475ab18123c21804f6ef7a5d0f5c80d7f136cc78
         with:
           scan-type: config
           scan-ref: deploy/helm/trustfl
