@@ -625,6 +625,7 @@ def test_interrupted_committing_round_recovers_all_three_rounds(monkeypatch):
 @pytest.mark.usefixtures("fresh_db")
 def test_http_server_completes_three_rounds_with_three_clients_via_deferred_aggregation(monkeypatch):
     """End-to-end HTTP server multi-round check with deferred aggregation and strict chain ordering."""
+    monkeypatch.setenv("ENVIRONMENT", "development")
     monkeypatch.setenv("COORDINATOR_INSECURE_DEV_AUTH", "true")
     monkeypatch.setenv("COORDINATOR_ENROLLMENT_TOKEN", "")
     persistence = CoordinatorPersistence()

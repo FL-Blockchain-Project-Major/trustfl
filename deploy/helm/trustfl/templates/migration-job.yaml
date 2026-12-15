@@ -20,8 +20,8 @@ spec:
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: {{ if and .Values.secrets .Values.secrets.existingSecret }}{{ .Values.secrets.existingSecret }}{{ else }}{{ include "trustfl.fullname" . }}-secrets{{ end }}
-                  key: DATABASE_URL
+                  name: {{ required "api.databaseSecret is required for database URL" .Values.api.databaseSecret }}
+                  key: url
           resources:
             requests:
               cpu: 100m
