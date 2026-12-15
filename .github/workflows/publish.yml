@@ -263,7 +263,7 @@ jobs:
         uses: docker/build-push-action@a254f8ca60a858f3136a2f1f23a60969f2c402dd
 
       - name: Trivy image vulnerability scan
-        uses: aquasecurity/trivy-action@0.28.0
+        uses: aquasecurity/trivy-action@915b19bbe73b92a6cf82a1bc12b087c9a19a5fe2  # v0.28.0
         with:
           image-ref: "ghcr.io/${{ github.repository }}/${{ matrix.service }}@${{ steps.build.outputs.digest }}"
           format: "table"
