@@ -184,9 +184,27 @@ jobs:
           COORDINATOR_PRIVATE_KEY=0x1111111111111111111111111111111111111111111111111111111111111111 \
           docker compose -f docker-compose.published.yml config --quiet
 
+  # ── Release gate: require CI workflow success on the tagged commit ──────
+  verify-ci-passed:
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - name: Verify CI passed on tagged commit
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          status="$(gh api "repos/${{ github.repository }}/actions/runs?head_sha=${{ github.sha }}&status=completed" \
+            --jq '[.workflow_runs[] | select(.name == "CI" and .conclusion == "success")] | length')"
+          if [[ "${status:-0}" -lt 1 ]]; then
+            echo "ERROR: CI workflow has not succeeded on commit ${{ github.sha }}"
+            exit 1
+          fi
+
   # ── Publish: build and push all four images to GHCR ─────────────────────
   publish:
-    needs: [docker-verify]
+    needs: [docker-verify, verify-ci-passed]
     runs-on: ubuntu-24.04
     permissions:
       contents: read
