@@ -324,7 +324,7 @@ class CoordinatorState:
         self._monitor_wakeup = threading.Event()
         if self.persistence:
             try:
-                restored = self.persistence.restore_state()
+                restored = self.persistence.restore_state() or {}
                 self.current_round = int(restored.get("current_round", 0))
                 self.registered_clients = restored.get("registered_clients", {})
                 for cid, info in self.registered_clients.items():

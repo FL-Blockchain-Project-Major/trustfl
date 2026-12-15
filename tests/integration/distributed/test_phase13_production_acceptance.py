@@ -611,14 +611,14 @@ class TestPhase13ProductionAcceptance(unittest.TestCase):
             # Tampering with persisted artifact on disk must fail closed on restart
             artifact_file = Path(artifact.uri.replace("file://", ""))
             artifact_file.write_bytes(b"[[999.0, 999.0, 999.0]]")
-            tampered = CoordinatorState(
-                min_clients=2,
-                num_rounds=3,
-                persistence=_MemPersistence(),
-                storage_client=storage,
-                require_signatures=True,
-            )
-            self.assertEqual(tampered.global_parameters, [])
+            with self.assertRaisesRegex(ValueError, "Hash mismatch"):
+                CoordinatorState(
+                    min_clients=2,
+                    num_rounds=3,
+                    persistence=_MemPersistence(),
+                    storage_client=storage,
+                    require_signatures=True,
+                )
 
     def test_failed_client_triggers_clean_round_timeout(self) -> None:
         state = CoordinatorState(
