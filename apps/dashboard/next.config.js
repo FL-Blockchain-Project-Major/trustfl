@@ -12,10 +12,6 @@ const nextConfig = {
             value: 'max-age=63072000; includeSubDomains',
           },
           {
-            key: 'Content-Security-Policy',
-            value: "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self'; frame-ancestors 'none'; object-src 'none'",
-          },
-          {
             key: 'X-Frame-Options',
             value: 'DENY',
           },

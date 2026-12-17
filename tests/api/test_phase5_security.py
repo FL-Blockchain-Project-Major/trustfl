@@ -91,3 +91,60 @@ def test_rate_limit_returns_retry_after(monkeypatch):
     limited = isolated_client.get("/limited")
     assert limited.status_code == 429
     assert limited.headers["Retry-After"].isdigit()
+
+
+def _record_failed_tx(client):
+    client.post(
+        "/blockchain/transactions",
+        headers={"Authorization": "Bearer admin-secret"},
+        json={
+            "id": "tx-public-1",
+            "contract_name": "TrainingRoundRegistry",
+            "function_name": "finalizeRound",
+            "entity_id": "round-1",
+            "entity_type": "round",
+            "tx_hash": "0xabc",
+            "status": "PENDING",
+        },
+    )
+    client.put(
+        "/blockchain/transactions/tx-public-1/fail",
+        headers={"Authorization": "Bearer admin-secret"},
+        json={"error": "internal rpc secret detail"},
+    )
+
+
+def test_public_transactions_allow_unscoped_read_without_error_message(client, monkeypatch):
+    monkeypatch.setenv("API_READ_FEDERATIONS", "*")
+    _record_failed_tx(client)
+    response = client.get(
+        "/blockchain/transactions/public",
+        headers={"Authorization": "Bearer read-secret"},
+    )
+    assert response.status_code == 200
+    rows = response.json()["data"]
+    assert any(row["id"] == "tx-public-1" for row in rows)
+    assert all("error_message" not in row for row in rows)
+
+
+def test_public_transactions_reject_tenant_scoped_read_key(client):
+    # API_READ_FEDERATIONS=tenant-a in the fixture: a scoped key must not list cross-tenant txs.
+    response = client.get(
+        "/blockchain/transactions/public",
+        headers={"Authorization": "Bearer read-secret"},
+    )
+    assert response.status_code == 403
+
+
+def test_public_transactions_require_authentication(client):
+    assert client.get("/blockchain/transactions/public").status_code == 401
+
+
+def test_admin_transactions_still_expose_error_message(client):
+    _record_failed_tx(client)
+    response = client.get(
+        "/blockchain/transactions",
+        headers={"Authorization": "Bearer admin-secret"},
+    )
+    assert response.status_code == 200
+    assert any(row.get("error_message") for row in response.json()["data"])

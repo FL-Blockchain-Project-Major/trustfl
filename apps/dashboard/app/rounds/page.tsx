@@ -14,7 +14,10 @@ export default async function RoundsPage() {
       
       updates = await fetchAPI(`/updates/federation/${fedId}`);
 
-      bctx = await fetchAPI('/blockchain/transactions');
+      bctx = await fetchAPI('/blockchain/transactions/public').catch((err) => {
+        console.error('Transactions unavailable:', err);
+        return [];
+      });
     }
   } catch (err) {
     console.error('Error fetching rounds page data:', err);

@@ -15,7 +15,10 @@ export default async function SecurityPage() {
         const uProofs = await fetchAPI(`/proofs/update/${u.id}`);
         proofs.push(...uProofs);
       }
-      bctx = await fetchAPI('/blockchain/transactions');
+      bctx = await fetchAPI('/blockchain/transactions/public').catch((err) => {
+        console.error('Transactions unavailable:', err);
+        return [];
+      });
     }
   } catch (err) {
     console.error('Error fetching security page data:', err);

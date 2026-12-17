@@ -65,8 +65,45 @@ async function verifySessionTokenEdge(
   return diff === 0;
 }
 
+export function buildCsp(nonce: string, isDev: boolean = process.env.NODE_ENV === "development"): string {
+  return [
+    "default-src 'self'",
+    `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ""}`,
+    "style-src 'self' 'unsafe-inline'",
+    "img-src 'self' data:",
+    "font-src 'self'",
+    "connect-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "form-action 'self'",
+    "frame-ancestors 'none'",
+  ].join("; ");
+}
+
+function generateNonce(): string {
+  return btoa(globalThis.crypto.randomUUID());
+}
+
 export async function middleware(request: NextRequest) {
   const { pathname } = request.nextUrl;
+
+  // Per-request nonce: Next.js reads it from the request CSP header and applies it to its own scripts.
+  const nonce = generateNonce();
+  const csp = buildCsp(nonce);
+  const requestHeaders = new Headers(request.headers);
+  requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", csp);
+
+  const withCsp = (response: NextResponse): NextResponse => {
+    response.headers.set("Content-Security-Policy", csp);
+    return response;
+  };
+  const next = (): NextResponse =>
+    withCsp(NextResponse.next({ request: { headers: requestHeaders } }));
+  const unauthorized = (): NextResponse =>
+    withCsp(NextResponse.json({ detail: "Unauthorized" }, { status: 401 }));
+  const toLogin = (): NextResponse =>
+    withCsp(NextResponse.redirect(new URL("/login", request.url)));
 
   if (
     pathname === "/login" ||
@@ -74,32 +111,30 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/_next") ||
     pathname === "/favicon.ico"
   ) {
-    return NextResponse.next();
+    return next();
   }
 
   const dashboardKey = process.env.DASHBOARD_ACCESS_KEY?.trim() || "";
   if (!dashboardKey) {
     if (!isProductionEnv() && process.env.ALLOW_UNAUTHENTICATED_DASHBOARD === "true") {
-      return NextResponse.next();
+      return next();
     }
     if (pathname.startsWith("/api/")) {
-      return NextResponse.json({ detail: "Unauthorized" }, { status: 401 });
+      return unauthorized();
     }
-    const loginUrl = new URL("/login", request.url);
-    return NextResponse.redirect(loginUrl);
+    return toLogin();
   }
 
   const sessionCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value || "";
   const valid = await verifySessionTokenEdge(sessionCookie, dashboardKey);
   if (!valid) {
     if (pathname.startsWith("/api/")) {
-      return NextResponse.json({ detail: "Unauthorized" }, { status: 401 });
+      return unauthorized();
     }
-    const loginUrl = new URL("/login", request.url);
-    return NextResponse.redirect(loginUrl);
+    return toLogin();
   }
 
-  return NextResponse.next();
+  return next();
 }
 
 export const config = {
