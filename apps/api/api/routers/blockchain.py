@@ -1,11 +1,11 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from apps.api.api.db.session import get_db
-from apps.api.api.schemas.blockchain import BlockchainTxOut
+from apps.api.api.schemas.blockchain import BlockchainTxOut, BlockchainTxPublicOut
 from apps.api.api.schemas.common import APIResponse
-from apps.api.api.security.auth import require_permission
+from apps.api.api.security.auth import AuthContext, require_permission
 from apps.api.api.services.blockchain_service import BlockchainTxService
 
 router = APIRouter(prefix="/blockchain", tags=["Blockchain"])
@@ -39,6 +39,28 @@ def get_service(db: Session = Depends(get_db)) -> BlockchainTxService:  # noqa: 
     dependencies=[Depends(require_permission("admin"))],
 )
 def list_transactions(
+    skip: int = 0,
+    limit: int = 100,
+    service: BlockchainTxService = Depends(get_service),  # noqa: B008
+):  # noqa: B008
+    return APIResponse(data=service.list_all(skip=skip, limit=min(limit, 100)))
+
+
+def require_unscoped_read(
+    context: AuthContext = Depends(require_permission("read")),  # noqa: B008
+) -> AuthContext:
+    """Transactions are not tenant-scoped, so only keys valid for all federations may list them."""
+    if "*" not in context.federations:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient permission")
+    return context
+
+
+@router.get(
+    "/transactions/public",
+    response_model=APIResponse[list[BlockchainTxPublicOut]],
+    dependencies=[Depends(require_unscoped_read)],
+)
+def list_transactions_public(
     skip: int = 0,
     limit: int = 100,
     service: BlockchainTxService = Depends(get_service),  # noqa: B008

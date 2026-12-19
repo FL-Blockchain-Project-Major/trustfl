@@ -107,7 +107,7 @@ export default function OperationsConsole() {
             get(`/rounds/federation/${federationId}`),
             get(`/updates/federation/${federationId}`),
             get(`/artifacts/federation/${federationId}`),
-            get("/blockchain/transactions?limit=100"),
+            get("/blockchain/transactions/public?limit=100").catch(() => []),
           ])
         : [[], [], [], [], []];
       setFederations(nextFederations);
