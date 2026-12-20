@@ -1,5 +1,12 @@
 # TrustFL Audit Remediation Log
 
+## WP2b: Coordinator Lease Renewal and PostgreSQL Fencing (2026-12-20)
+- **Scope**: Complete S4 with a dedicated, expiry-aware renewal loop and a real-PostgreSQL two-coordinator acceptance test.
+- **Branch**: `wp/2b-lease-postgres` (from `main`).
+- **S4**: `CoordinatorServer.start()` launches `_lease_renewal_loop()` independently of monitor work. It renews at one-third of `COORDINATOR_LEASE_TTL_SECONDS` and calls `CoordinatorState.fence_lease_loss()` on an exception or false renewal result. The runtime admission calls in `register_client`, `heartbeat`, and `submit_update` immediately reject state changes once fenced; monitor work also stops.
+- **Tests**: `test_lease_renewal_is_independent_of_monitor_interval` and `test_renewal_failure_immediately_fences_state_changes` failed before `_lease_renewal_loop` existed and pass afterward. `test_postgres_takeover_rejects_delayed_writer_without_state_change` creates two real PostgreSQL coordinator persistence instances for one federation; `test_postgres_renewal_failure_fences_coordinator_immediately` exercises failure shutdown using that real persistence fixture. Both integration tests are automatically run by `python-tests` with its PostgreSQL service.
+- **Local verification**: `ENVIRONMENT=development .venv/bin/python -m pytest -q tests/unit/test_coordinator_lease_renewal.py` passed (2 tests). The PostgreSQL tests skip locally only because `TRUSTFL_TEST_DATABASE_URL` is not set.
+
 ## WP1b: Environment Coverage and CI Coverage Gates (2026-12-20)
 - **Scope**: Complete the remaining S8 environment-source coverage and add enforceable Python/dashboard coverage gates.
 - **Branch**: `wp/1b-env-coverage` (from `main` at `f0cad97a`)
