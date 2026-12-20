@@ -26,7 +26,7 @@ from apps.api.api.routers import (
     rounds,
     updates,
 )
-from apps.coordinator.env_safety import is_production_like
+from packages.env_safety import get_environment, is_production_like, validate_production_safety
 
 logger = logging.getLogger(__name__)
 
@@ -38,7 +38,7 @@ class _JsonFormatter(logging.Formatter):
                 "timestamp": self.formatTime(record, "%Y-%m-%dT%H:%M:%S%z"),
                 "severity": record.levelname,
                 "service": "api",
-                "environment": os.getenv("ENVIRONMENT", "production"),
+                "environment": get_environment(),
                 "logger": record.name,
                 "message": record.getMessage(),
             },
@@ -49,7 +49,7 @@ class _JsonFormatter(logging.Formatter):
 handler = logging.StreamHandler()
 handler.setFormatter(
     _JsonFormatter()
-    if os.getenv("ENVIRONMENT", "production").lower() == "production"
+    if get_environment() == "production"
     else logging.Formatter("%(asctime)s %(levelname)s %(name)s | %(message)s")
 )
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), handlers=[handler], force=True)
@@ -57,13 +57,11 @@ logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"), handlers=[handler], fo
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    from apps.coordinator.env_safety import validate_production_safety
-
     validate_production_safety()
     from apps.api.api.db.session import check_config
 
     check_config(app)
-    if os.getenv("ENVIRONMENT", "production").lower() == "development":
+    if get_environment() == "development":
         create_all_tables()
     yield
 
@@ -85,7 +83,9 @@ app = FastAPI(
 async def add_security_headers(request: Request, call_next):
     response = await call_next(request)
     response.headers.setdefault("Strict-Transport-Security", "max-age=63072000; includeSubDomains")
-    response.headers.setdefault("Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'")
+    response.headers.setdefault(
+        "Content-Security-Policy", "default-src 'none'; frame-ancestors 'none'"
+    )
     response.headers.setdefault("Permissions-Policy", "geolocation=(), microphone=(), camera=()")
     return response
 
@@ -101,7 +101,7 @@ async def require_production_api_key(request: Request, call_next):
     auth_required = (
         configured.lower() == "true"
         if configured is not None
-        else os.getenv("ENVIRONMENT", "production").lower() != "development"
+        else get_environment() != "development"
     )
     if auth_required and not is_public:
         authorization = request.headers.get("Authorization", "")
@@ -125,7 +125,7 @@ async def require_production_api_key(request: Request, call_next):
             for key_role, expected in keys.items()
         )
         legacy_allowed = (
-            os.getenv("ENVIRONMENT", "production").lower() != "production"
+            get_environment() != "production"
             and os.getenv("API_LEGACY_AUTH_COMPAT", "false").lower() == "true"
         )
         if not valid and legacy_allowed:
@@ -157,7 +157,7 @@ def configured_cors_origins() -> list[str]:
     """Return the explicitly configured browser origins."""
     configured = os.getenv("CORS_ALLOWED_ORIGINS", "")
     origins = [origin.strip() for origin in configured.split(",") if origin.strip()]
-    if os.getenv("ENVIRONMENT", "production").lower() == "production":
+    if get_environment() == "production":
         if not origins:
             raise RuntimeError("CORS_ALLOWED_ORIGINS must be configured in production")
         if "*" in origins:

@@ -21,6 +21,8 @@ import sys
 import time
 from pathlib import Path
 
+from packages.env_safety import get_environment
+
 logging.basicConfig(
     level=logging.INFO,
     format="%(asctime)s %(levelname)-7s %(name)s | %(message)s",
@@ -66,7 +68,7 @@ def main() -> None:
             args.num_clients,
         )
         sys.exit(1)
-    if os.getenv("ENVIRONMENT", "production").lower() == "production":
+    if get_environment() == "production":
         if os.getenv("COORDINATOR_REQUIRE_ZKP", "true").lower() != "true":
             logger.error("Production requires COORDINATOR_REQUIRE_ZKP=true")
             sys.exit(1)
@@ -154,7 +156,7 @@ def main() -> None:
         heartbeat_timeout_seconds=args.heartbeat_timeout,
         require_signatures=os.getenv(
             "COORDINATOR_REQUIRE_SIGNATURES",
-            "true" if os.getenv("ENVIRONMENT", "production").lower() == "production" else "false",
+            "true" if get_environment() == "production" else "false",
         ).lower()
         == "true",
         blockchain_client=blockchain_client,

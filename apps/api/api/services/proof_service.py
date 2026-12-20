@@ -1,5 +1,4 @@
 import logging
-import os
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
@@ -9,6 +8,7 @@ from apps.api.api.repositories.proofs import ProofRepository
 from apps.api.api.schemas.proofs import ProofSubmit
 from apps.api.api.security.auth import AuthContext, require_federation_access
 from apps.coordinator.zkp_verifier import ZKPVerifier
+from packages.env_safety import get_environment
 
 logger = logging.getLogger(__name__)
 
@@ -36,7 +36,7 @@ class ProofService:
         if self.repo.get(payload.id):
             raise HTTPException(status.HTTP_409_CONFLICT, f"Proof '{payload.id}' already exists")
         if payload.proof is None or payload.public_signals is None:
-            if os.getenv("ENVIRONMENT", "production").lower() == "production":
+            if get_environment() == "production":
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "Mandatory proof is missing")
         else:
             verifier = ZKPVerifier()

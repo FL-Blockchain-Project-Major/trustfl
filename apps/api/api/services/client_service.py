@@ -14,6 +14,7 @@ from apps.api.api.repositories.clients import ClientRepository
 from apps.api.api.repositories.federations import FederationRepository
 from apps.api.api.schemas.clients import ClientRegister
 from apps.api.api.security.auth import AuthContext, require_federation_access
+from packages.env_safety import get_environment
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ class ClientService:
             return existing
         if self.repo.get_by_public_key(payload.public_key_b64):
             raise HTTPException(status.HTTP_409_CONFLICT, "Public key is already enrolled")
-        if os.getenv("ENVIRONMENT", "production").lower() == "production":
+        if get_environment() == "production":
             try:
                 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 
@@ -58,7 +59,7 @@ class ClientService:
                     status.HTTP_422_UNPROCESSABLE_ENTITY, "Invalid Ed25519 public key"
                 ) from None
         now = datetime.now(UTC)
-        production = os.getenv("ENVIRONMENT", "production").lower() == "production"
+        production = get_environment() == "production"
         lifecycle = (
             ClientLifecycleStatus.PENDING
             if production or os.getenv("CLIENT_ENROLLMENT_AUTO_APPROVE", "true").lower() != "true"
@@ -156,7 +157,7 @@ class ClientService:
         duplicate = self.repo.get_by_public_key(public_key_b64)
         if duplicate and duplicate.id != client_id:
             raise HTTPException(status.HTTP_409_CONFLICT, "Public key is already enrolled")
-        if os.getenv("ENVIRONMENT", "production").lower() == "production":
+        if get_environment() == "production":
             try:
                 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 

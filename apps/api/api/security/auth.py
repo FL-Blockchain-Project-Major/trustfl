@@ -9,6 +9,8 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException, Request, status
 
+from packages.env_safety import get_environment
+
 
 @dataclass(frozen=True)
 class AuthContext:
@@ -22,11 +24,7 @@ class AuthContext:
 
 def _configured() -> bool:
     value = os.getenv("API_AUTH_REQUIRED")
-    return (
-        value.lower() == "true"
-        if value is not None
-        else os.getenv("ENVIRONMENT", "production").lower() != "development"
-    )
+    return value.lower() == "true" if value is not None else get_environment() != "development"
 
 
 def authenticate(request: Request) -> AuthContext:
