@@ -22,7 +22,8 @@ from apps.api.api.db.models import (
 from apps.api.api.schemas.clients import ClientRegister
 from apps.api.api.security.auth import AuthContext
 from apps.api.api.services.client_service import ClientService
-from apps.coordinator.network.server import CoordinatorState, _wire_message
+from apps.coordinator.network.request_auth import body_sha256_hex, build_request_signature_payload
+from apps.coordinator.network.server import CoordinatorState
 from apps.coordinator.persistence import CoordinatorPersistence
 from packages.crypto.trustfl_crypto.keys import ClientIdentity
 
@@ -103,14 +104,7 @@ def postgres_authorization_fixture(monkeypatch):
 
 def _signed_status_request(identity: ClientIdentity, nonce: str) -> tuple[str, str, str]:
     timestamp = str(int(time.time()))
-    message = _wire_message(
-        "trustfl-request-v1",
-        identity.client_id,
-        "GET",
-        "/status",
-        timestamp,
-        nonce,
-    )
+    message = build_request_signature_payload("GET", "/status", timestamp, nonce, body_sha256_hex(b""))
     signature = base64.b64encode(identity.sign(message)).decode("ascii")
     return timestamp, nonce, signature
 

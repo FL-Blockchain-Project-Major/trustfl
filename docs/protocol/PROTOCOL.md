@@ -11,6 +11,24 @@ All protocol exchanges between edge workers, coordinators, API layers, and the u
 3. **Cryptographic Grounding**: Every update and round outcome contains verifiable hashes (SHA-256), digital signatures, and a mandatory Zero-Knowledge proof commitment in production.
 4. **Separation of Metadata and Storage**: Raw tensors are never inlined; only immutable `ModelArtifact` references (e.g. IPFS CIDs) and hashes are exchanged.
 
+### HTTP request authentication protocol v2
+
+Coordinator/client HTTP requests use protocol version **2**. Peers send
+`X-TrustFL-Protocol-Version: 2`, `X-TrustFL-Client-ID`,
+`X-TrustFL-Timestamp`, `X-TrustFL-Nonce`, and `X-TrustFL-Signature`. The
+Ed25519 signature covers these exact UTF-8 lines:
+
+```
+METHOD\nPATH\nTIMESTAMP\nNONCE\nSHA256_HEX_OF_EXACT_BODY_BYTES
+```
+
+The claimed JSON `client_id` must equal `X-TrustFL-Client-ID`. This includes
+registration; its request signature is verified against the public key in the
+registration payload, in addition to the registration proof. A coordinator
+rejects version 1 or missing-version signed traffic with HTTP `426` and a
+protocol-version error. This is intentional: v1 peers cannot silently fall
+back to an unsigned or body-unbound request format.
+
 ---
 
 ## 2. Explicit Entity Identifiers
