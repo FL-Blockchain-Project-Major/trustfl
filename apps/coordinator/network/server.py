@@ -2216,15 +2216,33 @@ class _Handler(BaseHTTPRequestHandler):
         if length > self.MAX_BODY_BYTES:
             self._respond_json(413, {"error": "request body too large"})
             raise ValueError("request body too large")
+        deadline_seconds = float(os.getenv("COORDINATOR_READ_DEADLINE_SECONDS", "30.0"))
+        read_deadline = time.monotonic() + deadline_seconds
+        connection_timeout = self.connection.gettimeout()
+
+        def _read_chunk(size: int) -> bytes:
+            # Bound each blocking read by the time left in the TOTAL deadline, so a client
+            # that sends a byte and stalls cannot hold this thread for the socket timeout.
+            remaining = read_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Request body read exceeded total wall-clock deadline")
+            self.connection.settimeout(remaining)
+            try:
+                return self.rfile.read1(size)
+            except (TimeoutError, OSError) as exc:
+                if isinstance(exc, TimeoutError) or "timed out" in str(exc):
+                    raise TimeoutError("Request body read exceeded total wall-clock deadline") from None
+                raise
+            finally:
+                self.connection.settimeout(connection_timeout)
+
         try:
             raw = (
                 read_body_with_deadline(
-                    self.rfile.read,
+                    _read_chunk,
                     length,
                     int(os.getenv("COORDINATOR_MAX_BODY_BYTES", str(128 * 1024 * 1024))),
-                    total_timeout_seconds=float(
-                        os.getenv("COORDINATOR_READ_DEADLINE_SECONDS", "30.0")
-                    ),
+                    total_timeout_seconds=deadline_seconds,
                 )
                 if length
                 else b"{}"
