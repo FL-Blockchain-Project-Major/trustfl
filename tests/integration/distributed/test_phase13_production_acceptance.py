@@ -53,6 +53,7 @@ from trustfl_storage.client import LocalStorageClient  # noqa: E402
 
 from apps.coordinator.network.server import CoordinatorServer, CoordinatorState  # noqa: E402
 from apps.coordinator.zkp_verifier import ZKPVerifier  # noqa: E402
+from tests.request_auth_helpers import signed_headers  # noqa: E402
 
 
 def _get_free_port() -> int:
@@ -486,9 +487,9 @@ class TestPhase13ProductionAcceptance(unittest.TestCase):
                     rogue_nonce.encode(),
                 )
             )
-            rogue_resp = requests.post(
-                f"{base}/register",
-                json={
+            # Correctly signed by the rogue's own key, so only the allowlist can reject it.
+            rogue_body = json.dumps(
+                {
                     "client_id": rogue_id.client_id,
                     "capabilities": {
                         "public_key": rogue_id.public_key_b64,
@@ -497,8 +498,12 @@ class TestPhase13ProductionAcceptance(unittest.TestCase):
                             rogue_id.sign(rogue_proof)
                         ).decode(),
                     },
-                },
-                headers={"X-TrustFL-Protocol-Version": "2"},
+                }
+            ).encode()
+            rogue_resp = requests.post(
+                f"{base}/register",
+                data=rogue_body,
+                headers=signed_headers(rogue_id, "POST", "/register", rogue_body),
                 timeout=5,
             )
             self.assertIn(rogue_resp.status_code, {401, 403})
@@ -513,9 +518,8 @@ class TestPhase13ProductionAcceptance(unittest.TestCase):
                     ok_nonce.encode(),
                 )
             )
-            ok_resp = requests.post(
-                f"{base}/register",
-                json={
+            ok_body = json.dumps(
+                {
                     "client_id": allowed_id.client_id,
                     "capabilities": {
                         "public_key": allowed_id.public_key_b64,
@@ -524,7 +528,12 @@ class TestPhase13ProductionAcceptance(unittest.TestCase):
                             allowed_id.sign(ok_proof)
                         ).decode(),
                     },
-                },
+                }
+            ).encode()
+            ok_resp = requests.post(
+                f"{base}/register",
+                data=ok_body,
+                headers=signed_headers(allowed_id, "POST", "/register", ok_body),
                 timeout=5,
             )
             self.assertEqual(ok_resp.status_code, 200)
@@ -538,12 +547,28 @@ class TestPhase13ProductionAcceptance(unittest.TestCase):
                 metrics={"train_loss": 0.5},
                 model_version=hash_parameters(server.state.global_parameters),
             )
+            submit_body = json.dumps(
+                {
+                    "client_id": allowed_id.client_id,
+                    "round_id": 1,
+                    "parameters": signed.parameters,
+                    "num_examples": signed.num_examples,
+                    "metrics": signed.metrics,
+                    "metadata": signed.metadata.to_dict(),
+                    "signature": signed.signature_b64,
+                }
+            ).encode()
             no_zkp_resp = requests.post(
-                f"{base}/round/submit",
-                json=signed.to_dict(),
+                f"{base}/submit",
+                data=submit_body,
+                headers=signed_headers(allowed_id, "POST", "/submit", submit_body),
                 timeout=5,
             )
-            self.assertIn(no_zkp_resp.status_code, {400, 401, 403})
+            # Authenticated and well-formed, so only the mandatory-ZKP rule can reject it.
+            # The coordinator answers 200 with accepted=false (or a 4xx); it must never accept.
+            self.assertIn(no_zkp_resp.status_code, {200, 400, 401, 403})
+            if no_zkp_resp.status_code == 200:
+                self.assertFalse(no_zkp_resp.json()["accepted"])
             self.assertEqual(server.state.pending_updates, {})
         finally:
             server.stop()
