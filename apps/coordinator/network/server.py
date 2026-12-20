@@ -2332,6 +2332,7 @@ class CoordinatorServer:
         self.port = port
         self.monitor_interval = monitor_interval_seconds
         self.blockchain_client = blockchain_client
+        self.persistence = persistence
 
         self.state = CoordinatorState(
             min_clients=min_clients,
