@@ -322,6 +322,10 @@ class CoordinatorState:
         self.abort_reason: str | None = None
         self._done_event = threading.Event()
         self._monitor_wakeup = threading.Event()
+        # Cleared by the dedicated lease-renewal thread.  Every externally
+        # initiated state mutation checks this before doing work or I/O.
+        self._lease_active = threading.Event()
+        self._lease_active.set()
         if self.persistence:
             try:
                 restored = self.persistence.restore_state() or {}
@@ -429,12 +433,27 @@ class CoordinatorState:
             return "DONE"
         return "ROUND_ACTIVE"
 
+    def fence_lease_loss(self) -> None:
+        """Immediately make this instance read-only after a lease failure."""
+        self._lease_active.clear()
+        with self.lock:
+            if not self.aborted:
+                self._abort_locked("COORDINATOR_LEASE_LOST")
+
+    def _accepting_state_changes(self) -> bool:
+        if self._lease_active.is_set():
+            return True
+        logger.error("Rejecting state-changing request: coordinator lease is not active")
+        return False
+
     # ------------------------------------------------------------------
     # Registration
     # ------------------------------------------------------------------
 
     def register_client(self, cid: str, capabilities: dict[str, Any]) -> bool:
         """Reserve a new client before chain/DB I/O, then commit atomically."""
+        if not self._accepting_state_changes():
+            return False
         rotation_from: str | None = None
         with self.lock:
             pubkey = capabilities.get("pubkey") or capabilities.get("public_key")
@@ -574,6 +593,8 @@ class CoordinatorState:
 
     def heartbeat(self, cid: str, status: str) -> int | None:
         """Update last_heartbeat; return current_round or None if unknown."""
+        if not self._accepting_state_changes():
+            return None
         with self.lock:
             if cid not in self.registered_clients:
                 return None
@@ -652,6 +673,8 @@ class CoordinatorState:
         reuse of a nonce) from reaching storage or the chain twice.  The final
         commit checks the round again so a timeout cannot race a slow upload.
         """
+        if not self._accepting_state_changes():
+            return False
         rejection: tuple[str, str, str, str] | None = None
         submit_started = time.perf_counter()
         update_id = f"update_{cid}_{round_id}"
@@ -1362,12 +1385,8 @@ class CoordinatorState:
 
     def monitor_tick(self) -> None:
         """Called periodically. Evicts dead clients; triggers aggregation & recovery."""
-        if self.persistence and hasattr(self.persistence, "acquire_lease"):
-            if not self.persistence.acquire_lease():
-                logger.error("Coordinator lease lost; fencing this instance")
-                with self.lock:
-                    self._abort_locked("COORDINATOR_LEASE_LOST")
-                return
+        if not self._lease_active.is_set():
+            return
         self._process_blockchain_outbox()
         pending_start: tuple[int, str] | None = None
         aggregate_ready = False
@@ -2313,6 +2332,7 @@ class CoordinatorServer:
         self.port = port
         self.monitor_interval = monitor_interval_seconds
         self.blockchain_client = blockchain_client
+        self.persistence = persistence
 
         self.state = CoordinatorState(
             min_clients=min_clients,
@@ -2362,6 +2382,7 @@ class CoordinatorServer:
 
         self._http_thread: threading.Thread | None = None
         self._monitor_thread: threading.Thread | None = None
+        self._lease_renewal_thread: threading.Thread | None = None
         self._stop_event = threading.Event()
 
     # ------------------------------------------------------------------
@@ -2373,6 +2394,12 @@ class CoordinatorServer:
             target=self._serve_http, daemon=True, name="coord-http"
         )
         self._http_thread.start()
+
+        if self.persistence and hasattr(self.persistence, "acquire_lease"):
+            self._lease_renewal_thread = threading.Thread(
+                target=self._lease_renewal_loop, daemon=True, name="coord-lease-renewal"
+            )
+            self._lease_renewal_thread.start()
 
         self._monitor_thread = threading.Thread(
             target=self._monitor_loop, daemon=True, name="coord-monitor"
@@ -2391,6 +2418,8 @@ class CoordinatorServer:
             self._http_thread.join(timeout=3)
         if self._monitor_thread:
             self._monitor_thread.join(timeout=3)
+        if self._lease_renewal_thread:
+            self._lease_renewal_thread.join(timeout=3)
         logger.info("CoordinatorServer stopped.")
 
     # ------------------------------------------------------------------
@@ -2409,3 +2438,20 @@ class CoordinatorServer:
                 logger.error("Monitor error: %s", exc)
             self.state._monitor_wakeup.wait(timeout=self.monitor_interval)
             self.state._monitor_wakeup.clear()
+
+    def _lease_renewal_loop(self) -> None:
+        """Renew independently of monitor work, well before lease expiry."""
+        ttl_seconds = max(1, int(os.getenv("COORDINATOR_LEASE_TTL_SECONDS", "30")))
+        renewal_interval = max(0.05, ttl_seconds / 3)
+        while not self._stop_event.is_set():
+            try:
+                renewed = self.persistence.acquire_lease(ttl_seconds=ttl_seconds)
+            except Exception:
+                logger.exception("Coordinator lease renewal failed; fencing this instance")
+                renewed = False
+            if not renewed:
+                logger.error("Coordinator lease lost; immediately fencing this instance")
+                self.state.fence_lease_loss()
+                return
+            if self._stop_event.wait(renewal_interval):
+                return
