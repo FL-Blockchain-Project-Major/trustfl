@@ -30,6 +30,8 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from packages.env_safety import get_environment, validate_production_safety
+
 try:
     from trustfl_observability import metrics as observability_metrics
 except ImportError:
@@ -273,9 +275,7 @@ class CoordinatorState:
         self.storage_client = storage_client
         self.persistence = persistence
         self.require_zkp = (
-            require_zkp
-            if require_zkp is not None
-            else os.getenv("ENVIRONMENT", "production").lower() == "production"
+            require_zkp if require_zkp is not None else get_environment() == "production"
         )
         self.zkp_verifier = zkp_verifier
         if self.require_zkp and self.zkp_verifier is None:
@@ -441,7 +441,7 @@ class CoordinatorState:
             existing = self.registered_clients.get(cid)
             if existing and existing.get("pubkey") != pubkey:
                 if (
-                    os.getenv("ENVIRONMENT", "production").lower() != "production"
+                    get_environment() != "production"
                     or not self.persistence
                     or not hasattr(self.persistence, "authorized_client")
                 ):
@@ -780,7 +780,7 @@ class CoordinatorState:
                     return False
                 verified = True
 
-            if os.getenv("ENVIRONMENT", "production").lower() == "production":
+            if get_environment() == "production":
                 if not self.persistence or not hasattr(self.persistence, "authorized_client"):
                     logger.error("Production update has no authoritative client store")
                     return False
@@ -933,7 +933,7 @@ class CoordinatorState:
                 self._audit_rejection(update_id, cid, round_id, nonce, "sha256:rejected", reason)
                 return False
 
-            if os.getenv("ENVIRONMENT", "production").lower() == "production":
+            if get_environment() == "production":
                 committed, should_aggregate = self._commit_pending_update(
                     cid,
                     round_id,
@@ -1192,7 +1192,7 @@ class CoordinatorState:
             return False
 
         message = _wire_message("trustfl-request-v1", cid, method, path, timestamp, nonce)
-        if os.getenv("ENVIRONMENT", "production").lower() == "production":
+        if get_environment() == "production":
             if not self.persistence or not hasattr(self.persistence, "authorized_client"):
                 logger.error("Production request authorization has no authoritative client store")
                 return False
@@ -1276,7 +1276,7 @@ class CoordinatorState:
         if not _verify_public_key_signature(public_key_b64, message, signature):
             return False
         now = time.time()
-        if os.getenv("ENVIRONMENT", "production").lower() == "production":
+        if get_environment() == "production":
             if not self.persistence or not hasattr(self.persistence, "authorized_client"):
                 logger.error("Production registration has no authoritative client store")
                 return False
@@ -1289,7 +1289,10 @@ class CoordinatorState:
                         self._deactivate_local_identity(cid, authorization.lifecycle)
                         return False
                     if not hmac.compare_digest(authorization.public_key_b64, public_key_b64):
-                        logger.warning("Registration public key mismatch for client %s; ignoring without evicting", cid)
+                        logger.warning(
+                            "Registration public key mismatch for client %s; ignoring without evicting",
+                            cid,
+                        )
                         return False
                     return self._verify_registration_signature(
                         cid,
@@ -1329,7 +1332,7 @@ class CoordinatorState:
         now: float,
         consume_nonce=None,
     ) -> bool:
-        if os.getenv("ENVIRONMENT", "production").lower() == "production":
+        if get_environment() == "production":
             if not callable(consume_nonce):
                 logger.error("Production authorization has no persistent replay store")
                 return False
@@ -1553,7 +1556,11 @@ class CoordinatorState:
                         "round": round_id,
                         "reason": "invalid_parameters_type",
                     }
-                    logger.warning("Quarantined update from %s in round %d: parameters not a list", cid, round_id)
+                    logger.warning(
+                        "Quarantined update from %s in round %d: parameters not a list",
+                        cid,
+                        round_id,
+                    )
                     continue
                 try:
                     shapes = [np.asarray(layer).shape for layer in params]
@@ -1562,7 +1569,9 @@ class CoordinatorState:
                         "round": round_id,
                         "reason": "unreadable_parameter_shapes",
                     }
-                    logger.warning("Quarantined update from %s in round %d: unreadable shapes", cid, round_id)
+                    logger.warning(
+                        "Quarantined update from %s in round %d: unreadable shapes", cid, round_id
+                    )
                     continue
                 if expected_shapes is None:
                     expected_shapes = shapes
@@ -2221,7 +2230,7 @@ class _Handler(BaseHTTPRequestHandler):
         # The allowlist binds approved client IDs. The shared API database
         # authoritatively binds the currently active key, allowing controlled
         # key rotation without trusting a stale allowlist key value.
-        if os.getenv("ENVIRONMENT", "production").lower() == "production":
+        if get_environment() == "production":
             return self.state.verify_registration_proof(cid, str(pubkey), nonce, signature)
         if not hmac.compare_digest(expected_key, str(pubkey)):
             return False
@@ -2358,8 +2367,6 @@ class CoordinatorServer:
     # ------------------------------------------------------------------
 
     def start(self) -> None:
-        from apps.coordinator.env_safety import validate_production_safety
-
         validate_production_safety()
         """Start HTTP + monitor threads (non-blocking)."""
         self._http_thread = threading.Thread(

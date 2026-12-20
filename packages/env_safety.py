@@ -1,12 +1,23 @@
+"""Shared, fail-closed environment selection for TrustFL applications."""
+
 from __future__ import annotations
 
 import os
 
+_KNOWN_ENVIRONMENTS = frozenset({"development", "production", "staging", "prod"})
+
 
 def get_environment() -> str:
-    """Single source of truth for ENVIRONMENT. Defaults to 'production' when unset."""
-    raw = os.getenv("ENVIRONMENT", "").strip().lower()
-    return raw or "production"
+    """Return the configured environment, defaulting safely to production.
+
+    Rejecting misspellings prevents a deployment from accidentally selecting a
+    less restrictive code path due to an unrecognised value.
+    """
+    environment = os.getenv("ENVIRONMENT", "").strip().lower() or "production"
+    if environment not in _KNOWN_ENVIRONMENTS:
+        choices = ", ".join(sorted(_KNOWN_ENVIRONMENTS))
+        raise RuntimeError(f"Unknown ENVIRONMENT {environment!r}; expected one of: {choices}")
+    return environment
 
 
 def is_production_like() -> bool:

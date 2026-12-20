@@ -12,6 +12,7 @@ from fastapi import APIRouter, Response
 from trustfl_observability import metrics
 
 from apps.api.api.db.session import engine
+from packages.env_safety import get_environment
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/health", tags=["Health"])
@@ -42,8 +43,7 @@ def readiness(response: Response):
     return {
         "status": "ready" if ready else "degraded",
         "checks": {
-            name: "ready" if check_ready else "unavailable"
-            for name, check_ready in checks.items()
+            name: "ready" if check_ready else "unavailable" for name, check_ready in checks.items()
         },
     }
 
@@ -83,14 +83,16 @@ def _database_ready() -> bool:
             connection.exec_driver_sql("SELECT 1")
         return True
     except Exception as exc:
-        logger.warning("Readiness check failed dependency=database error_type=%s", type(exc).__name__)
+        logger.warning(
+            "Readiness check failed dependency=database error_type=%s", type(exc).__name__
+        )
         return False
 
 
 def _redis_ready() -> bool:
     url = os.getenv("REDIS_URL")
     if not url:
-        return os.getenv("ENVIRONMENT", "production").lower() == "development"
+        return get_environment() == "development"
     try:
         import redis
 
@@ -107,7 +109,7 @@ def _redis_ready() -> bool:
 
 
 def _zkp_ready() -> bool:
-    if os.getenv("ENVIRONMENT", "production").lower() != "production":
+    if get_environment() != "production":
         return True
     artifacts_dir = os.getenv("ZKP_ARTIFACTS_DIR", "").strip()
     verify_cmd = os.getenv("ZKP_VERIFY_COMMAND", "").strip()
@@ -151,7 +153,9 @@ def _storage_ready() -> bool:
             UnicodeDecodeError,
             json.JSONDecodeError,
         ) as exc:
-            logger.warning("Readiness check failed dependency=ipfs error_type=%s", type(exc).__name__)
+            logger.warning(
+                "Readiness check failed dependency=ipfs error_type=%s", type(exc).__name__
+            )
             return False
     path = Path(os.getenv("STORAGE_LOCAL_DIR", "/tmp/trustfl-artifacts"))
     target = path if path.exists() else path.parent

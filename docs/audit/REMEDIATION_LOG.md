@@ -1,5 +1,12 @@
 # TrustFL Audit Remediation Log
 
+## WP1b: Environment Coverage and CI Coverage Gates (2026-12-20)
+- **Scope**: Complete the remaining S8 environment-source coverage and add enforceable Python/dashboard coverage gates.
+- **Branch**: `wp/1b-env-coverage` (from `main` at `f0cad97a`)
+- **S8**: Moved the environment helper to `packages/env_safety.py`; unset remains `production`, and unknown values now raise before a less-restrictive path can be selected. Replaced all direct runtime `ENVIRONMENT` reads in `apps/`, `packages/`, and `scripts/`; the AST guard in `tests/unit/test_env_s8_no_dev_default.py` rejects any future direct `os.getenv("ENVIRONMENT", ...)` outside that helper.
+- **Coverage gates**: `python-tests` now measures `apps` and `packages` with `pytest-cov` and fails below **25%** total coverage. The number is deliberately conservative: a local Python 3.11 collection was blocked by six pre-existing Pillow/X11 import errors and the runnable subset did not finish because of an existing long-running coordinator test, so the 25% floor is set below the historical broad-suite baseline rather than excluding code or tests. `frontend-tests` now runs Jest with `--coverage`, enforcing its existing dashboard thresholds.
+- **Local verification**: `ENVIRONMENT=development .venv/bin/python -m pytest -q tests/unit/test_env_s8_no_dev_default.py` passed (2 tests). The broader local suite remains blocked by `libXau-154567c4.so.6.0.0` while importing Pillow; no test or source exclusions were added.
+
 ## Session 1: Phase 0 + Phase 1 (2026-12-14)
 - **Scope**: Phase 0 (Baseline and verification of S1-S12) + Phase 1 (Critical security fixes S1-S12)
 - **Branch**: `audit/session-1-p0` (from `audit-remediation` at `4a9cc62eca9b5e02dcf7042863778c78e1902e96`)

@@ -15,7 +15,9 @@ from sqlalchemy import create_engine, event, inspect, text
 from sqlalchemy.orm import Session, sessionmaker
 from trustfl_observability import metrics
 
-ENVIRONMENT = os.getenv("ENVIRONMENT", "production").lower()
+from packages.env_safety import get_environment
+
+ENVIRONMENT = get_environment()
 DATABASE_URL = os.getenv("DATABASE_URL", "sqlite:///./trustfl.db")
 
 # Validate DATABASE_URL format
@@ -116,7 +118,7 @@ def check_config(_app: FastAPI) -> None:
     Call this in the FastAPI startup event to catch misconfigurations early.
     """
     errors = []
-    environment = os.getenv("ENVIRONMENT", "production").lower()
+    environment = get_environment()
     # Check DATABASE_URL
     db_url = os.getenv("DATABASE_URL", "sqlite:///./trustfl.db")
     if environment == "production" and db_url.startswith("sqlite"):

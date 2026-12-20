@@ -15,6 +15,8 @@ from datetime import UTC, datetime, timedelta
 
 from sqlalchemy.exc import IntegrityError
 
+from packages.env_safety import get_environment
+
 logger = logging.getLogger(__name__)
 
 
@@ -122,9 +124,9 @@ class CoordinatorPersistence:
         expires_at: datetime,
     ) -> bool:
         now = datetime.now(UTC)
-        db.query(self.AuthorizationNonce).filter(
-            self.AuthorizationNonce.expires_at <= now
-        ).delete(synchronize_session=False)
+        db.query(self.AuthorizationNonce).filter(self.AuthorizationNonce.expires_at <= now).delete(
+            synchronize_session=False
+        )
         nonce_hash = hashlib.sha256(nonce.encode("utf-8")).hexdigest()
         try:
             with db.begin_nested():
@@ -185,7 +187,11 @@ class CoordinatorPersistence:
             .filter(self.CoordinatorLease.federation_id == self.federation_id)
             .one_or_none()
         )
-        if row is None or row.holder_id != self.holder_id or int(row.fencing_token) != int(expected):
+        if (
+            row is None
+            or row.holder_id != self.holder_id
+            or int(row.fencing_token) != int(expected)
+        ):
             raise RuntimeError(
                 f"Stale coordinator fencing token (expected={expected}, "
                 f"actual={getattr(row, 'fencing_token', None)}, holder={getattr(row, 'holder_id', None)})"
@@ -224,7 +230,7 @@ class CoordinatorPersistence:
                 .one_or_none()
             )
             if row is None:
-                if os.getenv("ENVIRONMENT", "production").lower() == "production":
+                if get_environment() == "production":
                     raise PermissionError(
                         f"client {client_id} must be enrolled before coordinator registration"
                     )
@@ -238,7 +244,7 @@ class CoordinatorPersistence:
                 row, federation = row
                 if row.public_key_b64 and row.public_key_b64 != public_key:
                     raise ValueError(f"public key substitution rejected for client {client_id}")
-                if os.getenv("ENVIRONMENT", "production").lower() == "production":
+                if get_environment() == "production":
                     expires_at = row.key_expires_at
                     if expires_at is not None and expires_at.tzinfo is None:
                         expires_at = expires_at.replace(tzinfo=UTC)
@@ -249,9 +255,7 @@ class CoordinatorPersistence:
                         or (expires_at is not None and expires_at <= datetime.now(UTC))
                         or federation.status != self.FederationStatus.ACTIVE
                     ):
-                        raise PermissionError(
-                            f"client {client_id} is not actively enrolled"
-                        )
+                        raise PermissionError(f"client {client_id} is not actively enrolled")
             row.last_seen_at = datetime.now(UTC)
             row.capabilities = json.dumps(capabilities, sort_keys=True)
             db.commit()
@@ -271,7 +275,7 @@ class CoordinatorPersistence:
             )
             if row is not None:
                 row, federation = row
-                if os.getenv("ENVIRONMENT", "production").lower() == "production":
+                if get_environment() == "production":
                     expires_at = row.key_expires_at
                     if expires_at is not None and expires_at.tzinfo is None:
                         expires_at = expires_at.replace(tzinfo=UTC)

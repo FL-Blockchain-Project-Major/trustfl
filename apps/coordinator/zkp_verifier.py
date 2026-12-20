@@ -10,6 +10,8 @@ import subprocess
 from dataclasses import dataclass
 from typing import Any
 
+from packages.env_safety import is_production_like
+
 logger = logging.getLogger(__name__)
 
 FIELD_MODULUS = 21888242871839275222246405745257275088548364400416034343698204186575808495617
@@ -60,8 +62,10 @@ class ZKPVerifier:
         vkey_sha256 = os.getenv("ZKP_VKEY_SHA256", "").strip()
         if vkey_path and vkey_sha256:
             verify_vkey_sha256(vkey_path, vkey_sha256)
-        elif vkey_path and os.getenv("ENVIRONMENT", "production").strip().lower() in ("production", "prod", "staging"):
-            raise RuntimeError("ZKP_VKEY_SHA256 is required in production when ZKP_VKEY_PATH is set")
+        elif vkey_path and is_production_like():
+            raise RuntimeError(
+                "ZKP_VKEY_SHA256 is required in production when ZKP_VKEY_PATH is set"
+            )
 
     @staticmethod
     def _valid_public_signals(signals: Any) -> bool:

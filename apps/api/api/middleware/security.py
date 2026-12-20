@@ -22,6 +22,8 @@ from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from starlette.middleware.base import BaseHTTPMiddleware
 
+from packages.env_safety import get_environment
+
 
 class _FallbackTraceContext:
     def __init__(self, trace_id: str = "0" * 32, span_id: str = "0" * 16):
@@ -159,7 +161,7 @@ class GlobalRateLimitMiddleware:
                 self._redis = redis.Redis.from_url(redis_url, decode_responses=True)
                 self._redis.ping()
             except Exception as exc:
-                if os.getenv("ENVIRONMENT", "production").lower() == "production":
+                if get_environment() == "production":
                     raise RuntimeError("REDIS_URL is configured but Redis is unavailable") from exc
                 logger.warning(
                     "Redis rate limiter unavailable; using development-only local limiter"

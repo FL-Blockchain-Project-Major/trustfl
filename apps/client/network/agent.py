@@ -41,6 +41,7 @@ from packages.crypto.trustfl_crypto.keys import (
     FileIdentityKeyStore,
 )
 from packages.crypto.trustfl_crypto.signer import UpdateSigner
+from packages.env_safety import get_environment
 
 logger = logging.getLogger(__name__)
 
@@ -133,7 +134,7 @@ class DistributedClientAgent:
         )
         validate_coordinator_endpoint(
             self.coordinator_url,
-            environment=os.getenv("ENVIRONMENT", "production"),
+            environment=get_environment(),
             ca_bundle=self.ca_bundle,
         )
         self.train_fn = train_fn
@@ -159,7 +160,7 @@ class DistributedClientAgent:
         if identity is not None:
             self.identity = identity
         else:
-            if os.getenv("ENVIRONMENT", "production").lower() == "production":
+            if get_environment() == "production":
                 key_store = os.getenv("FL_KEY_STORE", "").lower()
                 if key_store == "environment":
                     self.identity = EnvironmentIdentityKeyStore().load(client_id)
@@ -616,7 +617,12 @@ class DistributedClientAgent:
                     break
                 if attempt < self.max_retries - 1:
                     time.sleep(self.retry_delay * (2**attempt))
-            except (urllib.error.URLError, TimeoutError, http.client.HTTPException, ConnectionError) as exc:
+            except (
+                urllib.error.URLError,
+                TimeoutError,
+                http.client.HTTPException,
+                ConnectionError,
+            ) as exc:
                 logger.debug(
                     "[%s] %s %s attempt %d failed: %s",
                     self.client_id,
