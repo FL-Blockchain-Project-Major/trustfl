@@ -498,6 +498,7 @@ class TestPhase13ProductionAcceptance(unittest.TestCase):
                         ).decode(),
                     },
                 },
+                headers={"X-TrustFL-Protocol-Version": "2"},
                 timeout=5,
             )
             self.assertIn(rogue_resp.status_code, {401, 403})
