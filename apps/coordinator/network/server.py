@@ -30,6 +30,14 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
+from trustfl_crypto.request_auth import (
+    PerClientConcurrencyLimiter,
+    body_sha256_hex,
+    build_request_signature_payload,
+    read_body_with_deadline,
+    verify_client_id_binding,
+)
+
 from packages.env_safety import get_environment, validate_production_safety
 
 try:
@@ -81,6 +89,7 @@ CHAIN_CALL_RETRY_BASE_SECONDS = float(os.getenv("FL_CHAIN_CALL_RETRY_BASE_SECOND
 FINALIZE_MAX_RETRIES = int(os.getenv("FL_FINALIZE_MAX_RETRIES", "5"))
 FINALIZE_RETRY_BASE_SECONDS = float(os.getenv("FL_FINALIZE_RETRY_BASE_SECONDS", "1"))
 INITIAL_MODEL_VERSION = "initial"
+REQUEST_AUTH_PROTOCOL_VERSION = "2"
 INITIAL_MODEL_VERSIONS = frozenset(
     value.strip()
     for value in os.getenv("FL_INITIAL_MODEL_VERSIONS", "initial,model-v1").split(",")
@@ -1203,7 +1212,14 @@ class CoordinatorState:
             }
 
     def verify_request_proof(
-        self, cid: str, method: str, path: str, timestamp: str, nonce: str, signature: str
+        self,
+        cid: str,
+        method: str,
+        path: str,
+        timestamp: str,
+        nonce: str,
+        signature: str,
+        body: bytes = b"",
     ) -> bool:
         """Authenticate a request as a registered client, including replay protection."""
         try:
@@ -1214,7 +1230,9 @@ class CoordinatorState:
         if not cid or not nonce or abs(now - ts) > 60:
             return False
 
-        message = _wire_message("trustfl-request-v1", cid, method, path, timestamp, nonce)
+        message = build_request_signature_payload(
+            method, path, timestamp, nonce, body_sha256_hex(body)
+        )
         if get_environment() == "production":
             if not self.persistence or not hasattr(self.persistence, "authorized_client"):
                 logger.error("Production request authorization has no authoritative client store")
@@ -2066,6 +2084,7 @@ class _Handler(BaseHTTPRequestHandler):
     """Minimal HTTP handler wired to CoordinatorState."""
 
     state: CoordinatorState  # injected by server factory
+    _client_limiter: PerClientConcurrencyLimiter
 
     def log_message(self, fmt: str, *args: Any) -> None:  # suppress access log
         pass
@@ -2076,8 +2095,10 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self._respond_json(200, {"status": "ok"})
             return
+        if not self._protocol_supported():
+            return
         cid = self.headers.get("X-TrustFL-Client-ID", "")
-        if not self._request_authorized(cid):
+        if not self._request_authorized(cid, b""):
             self._respond_json(401, {"error": "authentication required"})
         elif self.path == "/status":
             self._respond_json(200, self.state.get_status())
@@ -2103,25 +2124,48 @@ class _Handler(BaseHTTPRequestHandler):
         self._handle_post_request()
 
     def _handle_post_request(self) -> None:
+        limiter_acquired = False
         try:
-            data = self._read_body()
+            raw, data = self._read_body()
         except (ValueError, json.JSONDecodeError, UnicodeDecodeError):
             return
         try:
+            if not self._protocol_supported():
+                return
             if self.path == "/register":
-                if not self._registration_authorized(data):
+                if (
+                    not self._insecure_dev_enabled()
+                    and not self._registration_request_signature_valid(data, raw)
+                ) or not self._registration_authorized(data):
                     self._respond_json(401, {"error": "invalid enrollment proof or credential"})
                     return
-            elif not self._request_authorized(str(data.get("client_id", ""))):
+            elif not verify_client_id_binding(
+                self.headers.get("X-TrustFL-Client-ID", ""), str(data.get("client_id", ""))
+            ):
+                self._respond_json(
+                    403, {"error": "claimed client id does not match authenticated client"}
+                )
+                return
+            elif not self._request_authorized(str(data.get("client_id", "")), raw):
                 self._respond_json(401, {"error": "client authentication required"})
                 return
+            elif self.path == "/submit" and not self._client_limiter.acquire(
+                str(data["client_id"])
+            ):
+                self._respond_json(429, {"error": "too many concurrent requests for client"})
+                return
+            elif self.path == "/submit":
+                limiter_acquired = True
             try:
                 self._do_post(data)
             except (KeyError, TypeError, ValueError) as exc:
                 self._respond_json(400, {"error": f"invalid request: {exc}"})
         finally:
+            if limiter_acquired:
+                self._client_limiter.release(str(data["client_id"]))
             data.clear()
             del data
+            del raw
 
     def _do_post(self, data: dict[str, Any]) -> None:
         if self.path == "/register":
@@ -2161,7 +2205,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     # ---- helpers ----------------------------------------------------------
 
-    def _read_body(self) -> dict[str, Any]:
+    def _read_body(self) -> tuple[bytes, dict[str, Any]]:
         if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
             self._respond_json(413, {"error": "chunked request bodies are not supported"})
             raise ValueError("chunked request body rejected")
@@ -2173,35 +2217,52 @@ class _Handler(BaseHTTPRequestHandler):
         if length > self.MAX_BODY_BYTES:
             self._respond_json(413, {"error": "request body too large"})
             raise ValueError("request body too large")
-        from apps.coordinator.network.request_auth import read_body_with_deadline
+        deadline_seconds = float(os.getenv("COORDINATOR_READ_DEADLINE_SECONDS", "30.0"))
+        read_deadline = time.monotonic() + deadline_seconds
+        connection_timeout = self.connection.gettimeout()
+
+        def _read_chunk(size: int) -> bytes:
+            # Bound each blocking read by the time left in the TOTAL deadline, so a client
+            # that sends a byte and stalls cannot hold this thread for the socket timeout.
+            remaining = read_deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError("Request body read exceeded total wall-clock deadline")
+            self.connection.settimeout(remaining)
+            try:
+                return self.rfile.read1(size)
+            except (TimeoutError, OSError) as exc:
+                if isinstance(exc, TimeoutError) or "timed out" in str(exc):
+                    raise TimeoutError("Request body read exceeded total wall-clock deadline") from None
+                raise
+            finally:
+                self.connection.settimeout(connection_timeout)
 
         try:
             raw = (
                 read_body_with_deadline(
-                    self.rfile.read,
+                    _read_chunk,
                     length,
                     int(os.getenv("COORDINATOR_MAX_BODY_BYTES", str(128 * 1024 * 1024))),
-                    total_timeout_seconds=float(
-                        os.getenv("COORDINATOR_READ_DEADLINE_SECONDS", "30.0")
-                    ),
+                    total_timeout_seconds=deadline_seconds,
                 )
                 if length
                 else b"{}"
             )
         except TimeoutError:
-            self._send_json(408, {"error": "request body read timed out"})
-            return
+            self._respond_json(408, {"error": "request body read timed out"})
+            raise ValueError("request body read timed out") from None
         except (ValueError, EOFError) as exc:
-            self._send_json(400, {"error": str(exc)})
-            return
+            self._respond_json(400, {"error": str(exc)})
+            raise ValueError(str(exc)) from exc
         try:
             data = json.loads(raw)
-        finally:
+        except Exception:
             del raw
+            raise
         if not isinstance(data, dict):
             self._respond_json(400, {"error": "JSON body must be an object"})
             raise ValueError("JSON body must be an object")
-        return data
+        return raw, data
 
     def _insecure_dev_enabled(self) -> bool:
         return os.getenv("COORDINATOR_INSECURE_DEV_AUTH", "false").lower() == "true"
@@ -2255,7 +2316,35 @@ class _Handler(BaseHTTPRequestHandler):
             return False
         return self.state.verify_registration_proof(cid, str(pubkey), nonce, signature)
 
-    def _request_authorized(self, cid: str) -> bool:
+    def _registration_request_signature_valid(self, data: dict[str, Any], body: bytes) -> bool:
+        cid = str(data.get("client_id", ""))
+        capabilities = data.get("capabilities") or {}
+        public_key = str(capabilities.get("pubkey") or capabilities.get("public_key") or "")
+        if not verify_client_id_binding(self.headers.get("X-TrustFL-Client-ID", ""), cid):
+            return False
+        payload = build_request_signature_payload(
+            self.command,
+            self.path,
+            self.headers.get("X-TrustFL-Timestamp", ""),
+            self.headers.get("X-TrustFL-Nonce", ""),
+            body_sha256_hex(body),
+        )
+        return _verify_public_key_signature(
+            public_key, payload, self.headers.get("X-TrustFL-Signature", "")
+        )
+
+    def _protocol_supported(self) -> bool:
+        if self._insecure_dev_enabled():
+            return True
+        if self.headers.get("X-TrustFL-Protocol-Version") == REQUEST_AUTH_PROTOCOL_VERSION:
+            return True
+        self._respond_json(
+            426,
+            {"error": f"protocol version {REQUEST_AUTH_PROTOCOL_VERSION} required for signed requests"},
+        )
+        return False
+
+    def _request_authorized(self, cid: str, body: bytes) -> bool:
         if self._insecure_dev_enabled():
             return self._legacy_token_authorized({})
         return self.state.verify_request_proof(
@@ -2265,6 +2354,7 @@ class _Handler(BaseHTTPRequestHandler):
             self.headers.get("X-TrustFL-Timestamp", ""),
             self.headers.get("X-TrustFL-Nonce", ""),
             self.headers.get("X-TrustFL-Signature", ""),
+            body,
         )
 
     def _legacy_token_authorized(self, data: dict[str, Any]) -> bool:
@@ -2356,6 +2446,9 @@ class CoordinatorServer:
         BoundHandler.state = state
         BoundHandler._submit_semaphore = threading.Semaphore(
             max(1, int(os.getenv("COORDINATOR_MAX_CONCURRENT_SUBMITS", "1")))
+        )
+        BoundHandler._client_limiter = PerClientConcurrencyLimiter(
+            max(1, int(os.getenv("COORDINATOR_MAX_CONCURRENT_REQUESTS_PER_CLIENT", "2")))
         )
 
         class TimeoutThreadingHTTPServer(ThreadingHTTPServer):

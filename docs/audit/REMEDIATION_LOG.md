@@ -1,5 +1,12 @@
 # TrustFL Audit Remediation Log
 
+## WP3b: Request Authentication Wiring (2026-12-20)
+- **Scope**: Complete S5/S6 by wiring body-bound request authentication and per-client submission limits into real coordinator/client HTTP paths.
+- **Branch**: `wp/3b-request-auth-wired` (from `main`).
+- **S5/S6 runtime call sites**: `DistributedClientAgent._request()` signs the actual serialized body bytes with `build_request_signature_payload`; `_Handler.do_GET()` and `_Handler._handle_post_request()` enforce protocol v2 and pass body bytes to `CoordinatorState.verify_request_proof()`. POSTs bind header and JSON client IDs; `/submit` acquires/release `PerClientConcurrencyLimiter`. `read_body_with_deadline` remains the body-read entry point.
+- **Protocol**: `docs/protocol/PROTOCOL.md` specifies v2 headers and canonical payload. Old/missing signed-peer versions receive HTTP 426 rather than a silent format mismatch.
+- **Tests**: Added real HTTP server/client acceptance coverage for client registration, signed-body tampering rejection, claimed-ID mismatch, clear v1 rejection, and per-client throttling. The primitive slow-loris and oversized-body protections remain covered by `test_coordinator_s5_s6_request_auth.py` and the server entry point.
+
 ## WP2b: Coordinator Lease Renewal and PostgreSQL Fencing (2026-12-20)
 - **Scope**: Complete S4 with a dedicated, expiry-aware renewal loop and a real-PostgreSQL two-coordinator acceptance test.
 - **Branch**: `wp/2b-lease-postgres` (from `main`).

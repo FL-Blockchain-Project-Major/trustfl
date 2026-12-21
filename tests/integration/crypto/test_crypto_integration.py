@@ -31,6 +31,8 @@ from trustfl_crypto.keys import ClientIdentity, PublicKeyRegistry
 from trustfl_crypto.signer import SignedUpdate, UpdateSigner
 from trustfl_crypto.verifier import UpdateVerifier, VerificationStatus
 
+from tests.request_auth_helpers import signed_headers
+
 # ---------------------------------------------------------------------------
 # Crypto-aware coordinator (thin wrapper)
 # ---------------------------------------------------------------------------
@@ -60,12 +62,16 @@ def _wait_server(port, timeout=5.0):
     return False
 
 
-def _post(port, path, body):
+def _post(port, path, body, identity=None):
     data = json.dumps(body).encode()
+    headers = {"Content-Type": "application/json"}
+    if identity is not None:
+        # Protocol v2: sign the exact bytes that are sent.
+        headers = signed_headers(identity, "POST", path, data)
     req = urllib.request.Request(
         f"http://127.0.0.1:{port}{path}",
         data=data,
-        headers={"Content-Type": "application/json"},
+        headers=headers,
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=5) as r:
@@ -194,6 +200,7 @@ class TestCryptoIntegration(unittest.TestCase):
                         "metadata": signed.metadata.to_dict(),
                         "signature": signed.signature_b64,
                     },
+                    identity=identities[cid],
                 )
                 self.assertTrue(resp["accepted"], f"Submit rejected for {cid}")
 

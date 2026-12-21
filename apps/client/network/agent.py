@@ -34,6 +34,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
+from trustfl_crypto.request_auth import body_sha256_hex, build_request_signature_payload
+
 from packages.crypto.trustfl_crypto.canonical import streaming_canonical_sha256_digest
 from packages.crypto.trustfl_crypto.keys import (
     ClientIdentity,
@@ -576,15 +578,9 @@ class DistributedClientAgent:
             # trigger coordinator request-replay rejection (401).
             timestamp = str(int(time.time()))
             nonce = uuid.uuid4().hex
-            proof = b"|".join(
-                (
-                    b"trustfl-request-v1",
-                    self.client_id.encode(),
-                    method.encode(),
-                    path.encode(),
-                    timestamp.encode(),
-                    nonce.encode(),
-                )
+            body = data or b""
+            proof = build_request_signature_payload(
+                method, path, timestamp, nonce, body_sha256_hex(body)
             )
             headers = {
                 "Content-Type": "application/json",
@@ -592,6 +588,7 @@ class DistributedClientAgent:
                 "X-TrustFL-Timestamp": timestamp,
                 "X-TrustFL-Nonce": nonce,
                 "X-TrustFL-Signature": base64.b64encode(self.identity.sign(proof)).decode(),
+                "X-TrustFL-Protocol-Version": "2",
             }
             token = self.enrollment_token
             if token:

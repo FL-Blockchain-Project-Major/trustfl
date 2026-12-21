@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import threading
 import time
 import uuid
@@ -21,6 +22,7 @@ from apps.coordinator.network import server
 from apps.coordinator.network.server import CoordinatorServer, CoordinatorState
 from apps.coordinator.persistence import CoordinatorPersistence
 from packages.blockchain.trustfl_blockchain.client import BlockchainClient
+from tests.request_auth_helpers import signed_headers
 
 
 @pytest.fixture()
@@ -690,9 +692,8 @@ def test_http_server_completes_three_rounds_with_three_clients_via_deferred_aggr
                     num_examples=10,
                     metrics={"loss": 0.1},
                 )
-                r = http.post(
-                    f"http://127.0.0.1:{port}/submit",
-                    json={
+                submit_body = json.dumps(
+                    {
                         "client_id": cid,
                         "round_id": round_num,
                         "parameters": s.parameters,
@@ -700,7 +701,12 @@ def test_http_server_completes_three_rounds_with_three_clients_via_deferred_aggr
                         "metrics": s.metrics,
                         "metadata": s.metadata.to_dict(),
                         "signature": s.signature_b64,
-                    },
+                    }
+                ).encode()
+                r = http.post(
+                    f"http://127.0.0.1:{port}/submit",
+                    data=submit_body,
+                    headers=signed_headers(identities[cid], "POST", "/submit", submit_body),
                     timeout=5,
                 )
                 assert r.status_code == 200 and r.json()["accepted"] is True
