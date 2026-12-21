@@ -7,7 +7,8 @@ const createJestConfig = nextJest({
 const customJestConfig = {
   setupFilesAfterEnv: ['<rootDir>/jest.setup.js'],
   testEnvironment: 'jest-environment-jsdom',
-  testPathIgnorePatterns: ['<rootDir>/e2e/'],
+  // Playwright specs live in tests/e2e and are run by `playwright test`, not Jest.
+  testPathIgnorePatterns: ['<rootDir>/e2e/', '<rootDir>/tests/e2e/'],
   coverageThreshold: {
     global: {
       branches: 40,

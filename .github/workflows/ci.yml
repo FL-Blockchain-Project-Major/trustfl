@@ -443,6 +443,16 @@ jobs:
         with:
           python-version: "3.11"
 
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: "22.13"
+
+      - name: Install Playwright for dashboard E2E
+        run: |
+          cd apps/dashboard
+          npm ci
+          npx playwright install chromium
+
       - name: Install dependencies for E2E validation
         run: |
           python -m pip install --upgrade pip
@@ -820,5 +830,8 @@ jobs:
           PY
 
           check_lifecycle "assert"
+
+          echo "Running Playwright dashboard browser E2E..."
+          (cd apps/dashboard && BASE_URL=http://localhost:3000 DASHBOARD_ACCESS_KEY="${DASHBOARD_ACCESS_KEY}" npx playwright test)
 
           echo "TrustFL Compose E2E PASSED"
