@@ -30,13 +30,14 @@ from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
-from apps.coordinator.network.request_auth import (
+from trustfl_crypto.request_auth import (
     PerClientConcurrencyLimiter,
     body_sha256_hex,
     build_request_signature_payload,
     read_body_with_deadline,
     verify_client_id_binding,
 )
+
 from packages.env_safety import get_environment, validate_production_safety
 
 try:

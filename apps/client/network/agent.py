@@ -34,7 +34,8 @@ from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
-from apps.coordinator.network.request_auth import body_sha256_hex, build_request_signature_payload
+from trustfl_crypto.request_auth import body_sha256_hex, build_request_signature_payload
+
 from packages.crypto.trustfl_crypto.canonical import streaming_canonical_sha256_digest
 from packages.crypto.trustfl_crypto.keys import (
     ClientIdentity,
