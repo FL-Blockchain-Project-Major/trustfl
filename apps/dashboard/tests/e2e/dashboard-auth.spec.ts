@@ -24,7 +24,8 @@ test.describe('dashboard browser e2e', () => {
 
     // Collect console.error messages.
     page.on('console', (msg) => {
-      if (msg.type() === 'error') {
+      // The dashboard ships no favicon yet; a 404 for it is not an app error.
+      if (msg.type() === 'error' && !msg.location().url.endsWith('/favicon.ico')) {
         consoleErrors.push(msg.text());
       }
     });
