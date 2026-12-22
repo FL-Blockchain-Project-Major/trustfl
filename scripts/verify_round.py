@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
 import json
 import os
 import sys
@@ -11,10 +12,26 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-# Runnable as a plain script from any directory (CI runs `python3 scripts/verify_round.py`).
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-from packages.crypto.trustfl_crypto.merkle import MerkleTree  # noqa: E402
+def _load_merkle_tree():
+    """Load MerkleTree straight from its file, using the standard library only.
+
+    This is an operator tool that must run on a bare machine (the CI runner, an auditor's
+    laptop). Importing the ``trustfl_crypto`` package would pull in ``cryptography`` and the
+    rest of the project's dependencies, so load the one dependency-free module by path.
+    """
+    path = Path(__file__).resolve().parents[1] / "packages" / "crypto" / "trustfl_crypto" / "merkle.py"
+    name = "trustfl_merkle_standalone"
+    spec = importlib.util.spec_from_file_location(name, path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"cannot load {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module  # dataclasses resolves annotations through sys.modules
+    spec.loader.exec_module(module)
+    return module.MerkleTree
+
+
+MerkleTree = _load_merkle_tree()
 
 
 def _fetch_json(url: str, api_key: str | None) -> dict:

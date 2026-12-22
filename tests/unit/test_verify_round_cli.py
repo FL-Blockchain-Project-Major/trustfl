@@ -63,12 +63,33 @@ def _updates(hashes: list[str]) -> list[dict]:
     ]
 
 
+# CI runs the script on the bare runner (standard library only). Simulate that by making every
+# third-party import fail, so the script cannot quietly depend on the project's dependencies
+# (an earlier version imported the trustfl_crypto package, which needs `cryptography`).
+_BARE_RUNNER = """
+import runpy, sys
+for name in ("cryptography", "numpy", "pydantic", "sqlalchemy", "requests", "fastapi", "torch"):
+    sys.modules[name] = None
+sys.argv = sys.argv[1:]
+runpy.run_path(sys.argv[0], run_name="__main__")
+"""
+
+
 def _run(port: int, tmp_path: Path, key: str | None = API_KEY) -> subprocess.CompletedProcess:
     env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "API_ADMIN_KEY"}}
     if key:
         env["API_ADMIN_KEY"] = key
     return subprocess.run(
-        [sys.executable, str(SCRIPT), "--round-id", "1", "--api-url", f"http://127.0.0.1:{port}"],
+        [
+            sys.executable,
+            "-c",
+            _BARE_RUNNER,
+            str(SCRIPT),
+            "--round-id",
+            "1",
+            "--api-url",
+            f"http://127.0.0.1:{port}",
+        ],
         cwd=tmp_path,  # not the repo root, like an arbitrary CI working directory
         env=env,
         capture_output=True,
