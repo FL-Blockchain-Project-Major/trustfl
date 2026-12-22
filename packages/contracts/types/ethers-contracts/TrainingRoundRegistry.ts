@@ -6,47 +6,97 @@ import type { TypedContractEvent, TypedDeferredTopicFilter, TypedEventLog, Typed
   
 export declare namespace TrainingRoundRegistry {
       
-    export type TrainingRoundStruct = {inputModelVersion: string, outputModelVersion: string, status: BigNumberish}
+    export type TrainingRoundStruct = {inputModelHash: BytesLike, outputModelHash: BytesLike, merkleRoot: BytesLike, status: BigNumberish}
 
-    export type TrainingRoundStructOutput = [inputModelVersion: string, outputModelVersion: string, status: bigint] & {inputModelVersion: string, outputModelVersion: string, status: bigint }
+    export type TrainingRoundStructOutput = [inputModelHash: string, outputModelHash: string, merkleRoot: string, status: bigint] & {inputModelHash: string, outputModelHash: string, merkleRoot: string, status: bigint }
   
     }
 
   export interface TrainingRoundRegistryInterface extends Interface {
-    getFunction(nameOrSignature: "COORDINATOR_ROLE" | "DEFAULT_ADMIN_ROLE" | "activateRound" | "createRound" | "finalizeRound" | "getRoleAdmin" | "getRound" | "grantRole" | "hasRole" | "isRoundActive" | "renounceRole" | "revokeRole" | "supportsInterface"): FunctionFragment;
+    getFunction(nameOrSignature: "COORDINATOR_ROLE" | "DEFAULT_ADMIN_ROLE" | "acceptAdmin" | "activateRound" | "createRound" | "finalizeRound" | "getRoleAdmin" | "getRound" | "getRoundMerkleRoot" | "grantRole" | "hasRole" | "isRoundActive" | "pause" | "paused" | "pendingAdmin" | "proposeAdmin" | "renounceRole" | "revokeRole" | "supportsInterface" | "unpause"): FunctionFragment;
 
-    getEvent(nameOrSignatureOrTopic: "RoleAdminChanged" | "RoleGranted" | "RoleRevoked" | "RoundActivated" | "RoundCreated" | "RoundFinalized"): EventFragment;
+    getEvent(nameOrSignatureOrTopic: "AdminHandoverAccepted" | "AdminHandoverProposed" | "Paused" | "RoleAdminChanged" | "RoleGranted" | "RoleRevoked" | "RoundActivated" | "RoundCreated" | "RoundFinalized" | "Unpaused"): EventFragment;
 
     encodeFunctionData(functionFragment: 'COORDINATOR_ROLE', values?: undefined): string;
 encodeFunctionData(functionFragment: 'DEFAULT_ADMIN_ROLE', values?: undefined): string;
+encodeFunctionData(functionFragment: 'acceptAdmin', values: [AddressLike]): string;
 encodeFunctionData(functionFragment: 'activateRound', values: [BigNumberish]): string;
-encodeFunctionData(functionFragment: 'createRound', values: [BigNumberish, string]): string;
-encodeFunctionData(functionFragment: 'finalizeRound', values: [BigNumberish, string]): string;
+encodeFunctionData(functionFragment: 'createRound', values: [BigNumberish, BytesLike]): string;
+encodeFunctionData(functionFragment: 'finalizeRound', values: [BigNumberish, BytesLike, BytesLike]): string;
 encodeFunctionData(functionFragment: 'getRoleAdmin', values: [BytesLike]): string;
 encodeFunctionData(functionFragment: 'getRound', values: [BigNumberish]): string;
+encodeFunctionData(functionFragment: 'getRoundMerkleRoot', values: [BigNumberish]): string;
 encodeFunctionData(functionFragment: 'grantRole', values: [BytesLike, AddressLike]): string;
 encodeFunctionData(functionFragment: 'hasRole', values: [BytesLike, AddressLike]): string;
 encodeFunctionData(functionFragment: 'isRoundActive', values: [BigNumberish]): string;
+encodeFunctionData(functionFragment: 'pause', values?: undefined): string;
+encodeFunctionData(functionFragment: 'paused', values?: undefined): string;
+encodeFunctionData(functionFragment: 'pendingAdmin', values?: undefined): string;
+encodeFunctionData(functionFragment: 'proposeAdmin', values: [AddressLike]): string;
 encodeFunctionData(functionFragment: 'renounceRole', values: [BytesLike, AddressLike]): string;
 encodeFunctionData(functionFragment: 'revokeRole', values: [BytesLike, AddressLike]): string;
 encodeFunctionData(functionFragment: 'supportsInterface', values: [BytesLike]): string;
+encodeFunctionData(functionFragment: 'unpause', values?: undefined): string;
 
     decodeFunctionResult(functionFragment: 'COORDINATOR_ROLE', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'DEFAULT_ADMIN_ROLE', data: BytesLike): Result;
+decodeFunctionResult(functionFragment: 'acceptAdmin', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'activateRound', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'createRound', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'finalizeRound', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'getRoleAdmin', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'getRound', data: BytesLike): Result;
+decodeFunctionResult(functionFragment: 'getRoundMerkleRoot', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'grantRole', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'hasRole', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'isRoundActive', data: BytesLike): Result;
+decodeFunctionResult(functionFragment: 'pause', data: BytesLike): Result;
+decodeFunctionResult(functionFragment: 'paused', data: BytesLike): Result;
+decodeFunctionResult(functionFragment: 'pendingAdmin', data: BytesLike): Result;
+decodeFunctionResult(functionFragment: 'proposeAdmin', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'renounceRole', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'revokeRole', data: BytesLike): Result;
 decodeFunctionResult(functionFragment: 'supportsInterface', data: BytesLike): Result;
+decodeFunctionResult(functionFragment: 'unpause', data: BytesLike): Result;
   }
 
   
+    export namespace AdminHandoverAcceptedEvent {
+      export type InputTuple = [previousAdmin: AddressLike, newAdmin: AddressLike];
+      export type OutputTuple = [previousAdmin: string, newAdmin: string];
+      export interface OutputObject {previousAdmin: string, newAdmin: string }
+      export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>
+      export type Filter = TypedDeferredTopicFilter<Event>
+      export type Log = TypedEventLog<Event>
+      export type LogDescription = TypedLogDescription<Event>
+    }
+
+  
+
+    export namespace AdminHandoverProposedEvent {
+      export type InputTuple = [currentAdmin: AddressLike, pendingAdmin: AddressLike];
+      export type OutputTuple = [currentAdmin: string, pendingAdmin: string];
+      export interface OutputObject {currentAdmin: string, pendingAdmin: string }
+      export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>
+      export type Filter = TypedDeferredTopicFilter<Event>
+      export type Log = TypedEventLog<Event>
+      export type LogDescription = TypedLogDescription<Event>
+    }
+
+  
+
+    export namespace PausedEvent {
+      export type InputTuple = [account: AddressLike];
+      export type OutputTuple = [account: string];
+      export interface OutputObject {account: string }
+      export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>
+      export type Filter = TypedDeferredTopicFilter<Event>
+      export type Log = TypedEventLog<Event>
+      export type LogDescription = TypedLogDescription<Event>
+    }
+
+  
+
     export namespace RoleAdminChangedEvent {
       export type InputTuple = [role: BytesLike, previousAdminRole: BytesLike, newAdminRole: BytesLike];
       export type OutputTuple = [role: string, previousAdminRole: string, newAdminRole: string];
@@ -96,9 +146,9 @@ decodeFunctionResult(functionFragment: 'supportsInterface', data: BytesLike): Re
   
 
     export namespace RoundCreatedEvent {
-      export type InputTuple = [roundId: BigNumberish, globalModelVersion: string];
-      export type OutputTuple = [roundId: bigint, globalModelVersion: string];
-      export interface OutputObject {roundId: bigint, globalModelVersion: string }
+      export type InputTuple = [roundId: BigNumberish, globalModelHash: BytesLike];
+      export type OutputTuple = [roundId: bigint, globalModelHash: string];
+      export interface OutputObject {roundId: bigint, globalModelHash: string }
       export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>
       export type Filter = TypedDeferredTopicFilter<Event>
       export type Log = TypedEventLog<Event>
@@ -108,9 +158,21 @@ decodeFunctionResult(functionFragment: 'supportsInterface', data: BytesLike): Re
   
 
     export namespace RoundFinalizedEvent {
-      export type InputTuple = [roundId: BigNumberish, newGlobalModelVersion: string];
-      export type OutputTuple = [roundId: bigint, newGlobalModelVersion: string];
-      export interface OutputObject {roundId: bigint, newGlobalModelVersion: string }
+      export type InputTuple = [roundId: BigNumberish, newGlobalModelHash: BytesLike, merkleRoot: BytesLike];
+      export type OutputTuple = [roundId: bigint, newGlobalModelHash: string, merkleRoot: string];
+      export interface OutputObject {roundId: bigint, newGlobalModelHash: string, merkleRoot: string }
+      export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>
+      export type Filter = TypedDeferredTopicFilter<Event>
+      export type Log = TypedEventLog<Event>
+      export type LogDescription = TypedLogDescription<Event>
+    }
+
+  
+
+    export namespace UnpausedEvent {
+      export type InputTuple = [account: AddressLike];
+      export type OutputTuple = [account: string];
+      export interface OutputObject {account: string }
       export type Event = TypedContractEvent<InputTuple, OutputTuple, OutputObject>
       export type Filter = TypedDeferredTopicFilter<Event>
       export type Log = TypedEventLog<Event>
@@ -169,6 +231,14 @@ decodeFunctionResult(functionFragment: 'supportsInterface', data: BytesLike): Re
     
 
     
+    acceptAdmin: TypedContractMethod<
+      [previousAdmin: AddressLike, ],
+      [void],
+      'nonpayable'
+    >
+    
+
+    
     activateRound: TypedContractMethod<
       [roundId: BigNumberish, ],
       [void],
@@ -178,7 +248,7 @@ decodeFunctionResult(functionFragment: 'supportsInterface', data: BytesLike): Re
 
     
     createRound: TypedContractMethod<
-      [roundId: BigNumberish, globalModelVersion: string, ],
+      [roundId: BigNumberish, globalModelHash: BytesLike, ],
       [void],
       'nonpayable'
     >
@@ -186,7 +256,7 @@ decodeFunctionResult(functionFragment: 'supportsInterface', data: BytesLike): Re
 
     
     finalizeRound: TypedContractMethod<
-      [roundId: BigNumberish, newGlobalModelVersion: string, ],
+      [roundId: BigNumberish, newGlobalModelHash: BytesLike, merkleRoot: BytesLike, ],
       [void],
       'nonpayable'
     >
@@ -204,6 +274,14 @@ decodeFunctionResult(functionFragment: 'supportsInterface', data: BytesLike): Re
     getRound: TypedContractMethod<
       [roundId: BigNumberish, ],
       [TrainingRoundRegistry.TrainingRoundStructOutput],
+      'view'
+    >
+    
+
+    
+    getRoundMerkleRoot: TypedContractMethod<
+      [roundId: BigNumberish, ],
+      [string],
       'view'
     >
     
@@ -233,6 +311,38 @@ decodeFunctionResult(functionFragment: 'supportsInterface', data: BytesLike): Re
     
 
     
+    pause: TypedContractMethod<
+      [],
+      [void],
+      'nonpayable'
+    >
+    
+
+    
+    paused: TypedContractMethod<
+      [],
+      [boolean],
+      'view'
+    >
+    
+
+    
+    pendingAdmin: TypedContractMethod<
+      [],
+      [string],
+      'view'
+    >
+    
+
+    
+    proposeAdmin: TypedContractMethod<
+      [newAdmin: AddressLike, ],
+      [void],
+      'nonpayable'
+    >
+    
+
+    
     renounceRole: TypedContractMethod<
       [role: BytesLike, callerConfirmation: AddressLike, ],
       [void],
@@ -256,6 +366,14 @@ decodeFunctionResult(functionFragment: 'supportsInterface', data: BytesLike): Re
     >
     
 
+    
+    unpause: TypedContractMethod<
+      [],
+      [void],
+      'nonpayable'
+    >
+    
+
 
     getFunction<T extends ContractMethod = ContractMethod>(key: string | FunctionFragment): T;
 
@@ -269,18 +387,23 @@ getFunction(nameOrSignature: 'DEFAULT_ADMIN_ROLE'): TypedContractMethod<
       [string],
       'view'
     >;
+getFunction(nameOrSignature: 'acceptAdmin'): TypedContractMethod<
+      [previousAdmin: AddressLike, ],
+      [void],
+      'nonpayable'
+    >;
 getFunction(nameOrSignature: 'activateRound'): TypedContractMethod<
       [roundId: BigNumberish, ],
       [void],
       'nonpayable'
     >;
 getFunction(nameOrSignature: 'createRound'): TypedContractMethod<
-      [roundId: BigNumberish, globalModelVersion: string, ],
+      [roundId: BigNumberish, globalModelHash: BytesLike, ],
       [void],
       'nonpayable'
     >;
 getFunction(nameOrSignature: 'finalizeRound'): TypedContractMethod<
-      [roundId: BigNumberish, newGlobalModelVersion: string, ],
+      [roundId: BigNumberish, newGlobalModelHash: BytesLike, merkleRoot: BytesLike, ],
       [void],
       'nonpayable'
     >;
@@ -292,6 +415,11 @@ getFunction(nameOrSignature: 'getRoleAdmin'): TypedContractMethod<
 getFunction(nameOrSignature: 'getRound'): TypedContractMethod<
       [roundId: BigNumberish, ],
       [TrainingRoundRegistry.TrainingRoundStructOutput],
+      'view'
+    >;
+getFunction(nameOrSignature: 'getRoundMerkleRoot'): TypedContractMethod<
+      [roundId: BigNumberish, ],
+      [string],
       'view'
     >;
 getFunction(nameOrSignature: 'grantRole'): TypedContractMethod<
@@ -309,6 +437,26 @@ getFunction(nameOrSignature: 'isRoundActive'): TypedContractMethod<
       [boolean],
       'view'
     >;
+getFunction(nameOrSignature: 'pause'): TypedContractMethod<
+      [],
+      [void],
+      'nonpayable'
+    >;
+getFunction(nameOrSignature: 'paused'): TypedContractMethod<
+      [],
+      [boolean],
+      'view'
+    >;
+getFunction(nameOrSignature: 'pendingAdmin'): TypedContractMethod<
+      [],
+      [string],
+      'view'
+    >;
+getFunction(nameOrSignature: 'proposeAdmin'): TypedContractMethod<
+      [newAdmin: AddressLike, ],
+      [void],
+      'nonpayable'
+    >;
 getFunction(nameOrSignature: 'renounceRole'): TypedContractMethod<
       [role: BytesLike, callerConfirmation: AddressLike, ],
       [void],
@@ -324,16 +472,37 @@ getFunction(nameOrSignature: 'supportsInterface'): TypedContractMethod<
       [boolean],
       'view'
     >;
+getFunction(nameOrSignature: 'unpause'): TypedContractMethod<
+      [],
+      [void],
+      'nonpayable'
+    >;
 
-    getEvent(key: 'RoleAdminChanged'): TypedContractEvent<RoleAdminChangedEvent.InputTuple, RoleAdminChangedEvent.OutputTuple, RoleAdminChangedEvent.OutputObject>;
+    getEvent(key: 'AdminHandoverAccepted'): TypedContractEvent<AdminHandoverAcceptedEvent.InputTuple, AdminHandoverAcceptedEvent.OutputTuple, AdminHandoverAcceptedEvent.OutputObject>;
+getEvent(key: 'AdminHandoverProposed'): TypedContractEvent<AdminHandoverProposedEvent.InputTuple, AdminHandoverProposedEvent.OutputTuple, AdminHandoverProposedEvent.OutputObject>;
+getEvent(key: 'Paused'): TypedContractEvent<PausedEvent.InputTuple, PausedEvent.OutputTuple, PausedEvent.OutputObject>;
+getEvent(key: 'RoleAdminChanged'): TypedContractEvent<RoleAdminChangedEvent.InputTuple, RoleAdminChangedEvent.OutputTuple, RoleAdminChangedEvent.OutputObject>;
 getEvent(key: 'RoleGranted'): TypedContractEvent<RoleGrantedEvent.InputTuple, RoleGrantedEvent.OutputTuple, RoleGrantedEvent.OutputObject>;
 getEvent(key: 'RoleRevoked'): TypedContractEvent<RoleRevokedEvent.InputTuple, RoleRevokedEvent.OutputTuple, RoleRevokedEvent.OutputObject>;
 getEvent(key: 'RoundActivated'): TypedContractEvent<RoundActivatedEvent.InputTuple, RoundActivatedEvent.OutputTuple, RoundActivatedEvent.OutputObject>;
 getEvent(key: 'RoundCreated'): TypedContractEvent<RoundCreatedEvent.InputTuple, RoundCreatedEvent.OutputTuple, RoundCreatedEvent.OutputObject>;
 getEvent(key: 'RoundFinalized'): TypedContractEvent<RoundFinalizedEvent.InputTuple, RoundFinalizedEvent.OutputTuple, RoundFinalizedEvent.OutputObject>;
+getEvent(key: 'Unpaused'): TypedContractEvent<UnpausedEvent.InputTuple, UnpausedEvent.OutputTuple, UnpausedEvent.OutputObject>;
 
     filters: {
       
+      'AdminHandoverAccepted(address,address)': TypedContractEvent<AdminHandoverAcceptedEvent.InputTuple, AdminHandoverAcceptedEvent.OutputTuple, AdminHandoverAcceptedEvent.OutputObject>;
+      AdminHandoverAccepted: TypedContractEvent<AdminHandoverAcceptedEvent.InputTuple, AdminHandoverAcceptedEvent.OutputTuple, AdminHandoverAcceptedEvent.OutputObject>;
+    
+
+      'AdminHandoverProposed(address,address)': TypedContractEvent<AdminHandoverProposedEvent.InputTuple, AdminHandoverProposedEvent.OutputTuple, AdminHandoverProposedEvent.OutputObject>;
+      AdminHandoverProposed: TypedContractEvent<AdminHandoverProposedEvent.InputTuple, AdminHandoverProposedEvent.OutputTuple, AdminHandoverProposedEvent.OutputObject>;
+    
+
+      'Paused(address)': TypedContractEvent<PausedEvent.InputTuple, PausedEvent.OutputTuple, PausedEvent.OutputObject>;
+      Paused: TypedContractEvent<PausedEvent.InputTuple, PausedEvent.OutputTuple, PausedEvent.OutputObject>;
+    
+
       'RoleAdminChanged(bytes32,bytes32,bytes32)': TypedContractEvent<RoleAdminChangedEvent.InputTuple, RoleAdminChangedEvent.OutputTuple, RoleAdminChangedEvent.OutputObject>;
       RoleAdminChanged: TypedContractEvent<RoleAdminChangedEvent.InputTuple, RoleAdminChangedEvent.OutputTuple, RoleAdminChangedEvent.OutputObject>;
     
@@ -350,12 +519,16 @@ getEvent(key: 'RoundFinalized'): TypedContractEvent<RoundFinalizedEvent.InputTup
       RoundActivated: TypedContractEvent<RoundActivatedEvent.InputTuple, RoundActivatedEvent.OutputTuple, RoundActivatedEvent.OutputObject>;
     
 
-      'RoundCreated(uint256,string)': TypedContractEvent<RoundCreatedEvent.InputTuple, RoundCreatedEvent.OutputTuple, RoundCreatedEvent.OutputObject>;
+      'RoundCreated(uint256,bytes32)': TypedContractEvent<RoundCreatedEvent.InputTuple, RoundCreatedEvent.OutputTuple, RoundCreatedEvent.OutputObject>;
       RoundCreated: TypedContractEvent<RoundCreatedEvent.InputTuple, RoundCreatedEvent.OutputTuple, RoundCreatedEvent.OutputObject>;
     
 
-      'RoundFinalized(uint256,string)': TypedContractEvent<RoundFinalizedEvent.InputTuple, RoundFinalizedEvent.OutputTuple, RoundFinalizedEvent.OutputObject>;
+      'RoundFinalized(uint256,bytes32,bytes32)': TypedContractEvent<RoundFinalizedEvent.InputTuple, RoundFinalizedEvent.OutputTuple, RoundFinalizedEvent.OutputObject>;
       RoundFinalized: TypedContractEvent<RoundFinalizedEvent.InputTuple, RoundFinalizedEvent.OutputTuple, RoundFinalizedEvent.OutputObject>;
+    
+
+      'Unpaused(address)': TypedContractEvent<UnpausedEvent.InputTuple, UnpausedEvent.OutputTuple, UnpausedEvent.OutputObject>;
+      Unpaused: TypedContractEvent<UnpausedEvent.InputTuple, UnpausedEvent.OutputTuple, UnpausedEvent.OutputObject>;
     
     };
   }

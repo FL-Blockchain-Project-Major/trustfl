@@ -91,10 +91,19 @@ describe("TrustFL Blockchain Subsystem", function () {
   // TrainingRoundRegistry
   // ----------------------------------------------------------------
   describe("TrainingRoundRegistry", function () {
+    let MODEL_V1, MODEL_V2, MODEL_V3, MERKLE_ROOT;
+
+    beforeEach(function () {
+      MODEL_V1 = ethers.keccak256(ethers.toUtf8Bytes("model_v1"));
+      MODEL_V2 = ethers.keccak256(ethers.toUtf8Bytes("model_v2"));
+      MODEL_V3 = ethers.keccak256(ethers.toUtf8Bytes("model_v3"));
+      MERKLE_ROOT = ethers.keccak256(ethers.toUtf8Bytes("merkle_root_1"));
+    });
+
     it("Happy path: create, activate, and finalize round", async function () {
-      await expect(roundRegistry.connect(coordinator).createRound(1, "model_v1"))
+      await expect(roundRegistry.connect(coordinator).createRound(1, MODEL_V1))
         .to.emit(roundRegistry, "RoundCreated")
-        .withArgs(1, "model_v1");
+        .withArgs(1, MODEL_V1);
 
       await expect(roundRegistry.connect(coordinator).activateRound(1))
         .to.emit(roundRegistry, "RoundActivated")
@@ -102,34 +111,35 @@ describe("TrustFL Blockchain Subsystem", function () {
 
       expect(await roundRegistry.isRoundActive(1)).to.be.true;
 
-      await expect(roundRegistry.connect(coordinator).finalizeRound(1, "model_v2"))
+      await expect(roundRegistry.connect(coordinator).finalizeRound(1, MODEL_V2, MERKLE_ROOT))
         .to.emit(roundRegistry, "RoundFinalized")
-        .withArgs(1, "model_v2");
+        .withArgs(1, MODEL_V2, MERKLE_ROOT);
 
       const round = await roundRegistry.getRound(1);
-      expect(round.inputModelVersion).to.equal("model_v1");
-      expect(round.outputModelVersion).to.equal("model_v2");
+      expect(round.inputModelHash).to.equal(MODEL_V1);
+      expect(round.outputModelHash).to.equal(MODEL_V2);
+      expect(round.merkleRoot).to.equal(MERKLE_ROOT);
 
       expect(await roundRegistry.isRoundActive(1)).to.be.false;
     });
 
     it("Unauthorized caller cannot create round", async function () {
       await expect(
-        roundRegistry.connect(otherAccount).createRound(1, "model_v1")
+        roundRegistry.connect(otherAccount).createRound(1, MODEL_V1)
       ).to.be.revertedWithCustomError(roundRegistry, "AccessControlUnauthorizedAccount");
     });
 
     it("Duplicate round creation should fail", async function () {
-      await roundRegistry.connect(coordinator).createRound(1, "model_v1");
+      await roundRegistry.connect(coordinator).createRound(1, MODEL_V1);
       await expect(
-        roundRegistry.connect(coordinator).createRound(1, "model_v1")
+        roundRegistry.connect(coordinator).createRound(1, MODEL_V1)
       ).to.be.revertedWith("RoundRegistry: round already exists");
     });
 
     it("Invalid state transition: finalize before activate", async function () {
-      await roundRegistry.connect(coordinator).createRound(1, "model_v1");
+      await roundRegistry.connect(coordinator).createRound(1, MODEL_V1);
       await expect(
-        roundRegistry.connect(coordinator).finalizeRound(1, "model_v2")
+        roundRegistry.connect(coordinator).finalizeRound(1, MODEL_V2, MERKLE_ROOT)
       ).to.be.revertedWith("RoundRegistry: invalid status for finalization");
     });
 
@@ -140,11 +150,11 @@ describe("TrustFL Blockchain Subsystem", function () {
     });
 
     it("Finalization rules: cannot finalize twice", async function () {
-      await roundRegistry.connect(coordinator).createRound(1, "model_v1");
+      await roundRegistry.connect(coordinator).createRound(1, MODEL_V1);
       await roundRegistry.connect(coordinator).activateRound(1);
-      await roundRegistry.connect(coordinator).finalizeRound(1, "model_v2");
+      await roundRegistry.connect(coordinator).finalizeRound(1, MODEL_V2, MERKLE_ROOT);
       await expect(
-        roundRegistry.connect(coordinator).finalizeRound(1, "model_v3")
+        roundRegistry.connect(coordinator).finalizeRound(1, MODEL_V3, MERKLE_ROOT)
       ).to.be.revertedWith("RoundRegistry: invalid status for finalization");
     });
   });
@@ -161,7 +171,7 @@ describe("TrustFL Blockchain Subsystem", function () {
 
     beforeEach(async function () {
       await clientRegistry.connect(coordinator).registerClient(clientId, "pubkey");
-      await roundRegistry.connect(coordinator).createRound(roundId, "model_v1");
+      await roundRegistry.connect(coordinator).createRound(roundId, ethers.keccak256(ethers.toUtf8Bytes("model_v1")));
       await roundRegistry.connect(coordinator).activateRound(roundId);
     });
 
@@ -202,7 +212,11 @@ describe("TrustFL Blockchain Subsystem", function () {
     });
 
     it("Stale round: submit to finalized round should fail", async function () {
-      await roundRegistry.connect(coordinator).finalizeRound(roundId, "model_v2");
+      await roundRegistry.connect(coordinator).finalizeRound(
+        roundId,
+        ethers.keccak256(ethers.toUtf8Bytes("model_v2")),
+        ethers.keccak256(ethers.toUtf8Bytes("merkle_root"))
+      );
       await expect(
         updateRegistry.connect(coordinator).submitUpdate(updateId, roundId, clientId, artifactHash, nonce)
       ).to.be.revertedWith("UpdateRegistry: stale or invalid round");
