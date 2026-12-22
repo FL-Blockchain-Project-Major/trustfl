@@ -7,18 +7,29 @@ import argparse
 import json
 import os
 import sys
+import urllib.error
 import urllib.request
+from pathlib import Path
 
-from packages.crypto.trustfl_crypto.merkle import MerkleTree
+# Runnable as a plain script from any directory (CI runs `python3 scripts/verify_round.py`).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from packages.crypto.trustfl_crypto.merkle import MerkleTree  # noqa: E402
 
 
 def _fetch_json(url: str, api_key: str | None) -> dict:
+    # The API authenticates with `Authorization: Bearer <key>` only.
     headers = {"Accept": "application/json"}
     if api_key:
-        headers["X-API-Key"] = api_key
+        headers["Authorization"] = f"Bearer {api_key}"
     req = urllib.request.Request(url, headers=headers)
-    with urllib.request.urlopen(req, timeout=15) as resp:
-        return json.loads(resp.read().decode("utf-8"))
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"HTTP {exc.code} from {url}") from exc
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"cannot fetch {url}: {exc}") from exc
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -52,14 +63,22 @@ def main(argv: list[str] | None = None) -> int:
     api_key = args.api_key or os.getenv("API_ADMIN_KEY")
     base = args.api_url.rstrip("/")
     full_round_id = f"{args.federation_id}_round{args.round_id}"
-    rnd_resp = _fetch_json(f"{base}/rounds/{full_round_id}", api_key)
+    try:
+        rnd_resp = _fetch_json(f"{base}/rounds/{full_round_id}", api_key)
+    except RuntimeError as exc:
+        print(f"FAIL round={full_round_id}: {exc}", file=sys.stderr)
+        return 1
     rnd_data = rnd_resp.get("data") or {}
     stored_root = args.expected_root or rnd_data.get("merkle_root")
     if not stored_root:
         print(f"FAIL round={full_round_id}: no merkle_root stored", file=sys.stderr)
         return 1
 
-    upd_resp = _fetch_json(f"{base}/updates/round/{full_round_id}", api_key)
+    try:
+        upd_resp = _fetch_json(f"{base}/updates/round/{full_round_id}", api_key)
+    except RuntimeError as exc:
+        print(f"FAIL round={full_round_id}: {exc}", file=sys.stderr)
+        return 1
     updates = upd_resp.get("data") or []
     accepted = [u for u in updates if str(u.get("status", "")).upper() in {"AGGREGATED", "VERIFIED"}]
     if not accepted:
