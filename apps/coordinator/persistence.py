@@ -675,7 +675,12 @@ class CoordinatorPersistence:
                 row.status = self.RoundStatus.COMPLETED
                 db.commit()
 
-    def finalize_round(self, round_number: int) -> None:
+    def finalize_round(
+        self,
+        round_number: int,
+        merkle_root: str | None = None,
+        merkle_leaves: list[str] | None = None,
+    ) -> None:
         """Mark round on-chain finalization confirmed with finalized_at timestamp."""
         with self._session() as db:
             self.assert_fencing_token(db)
@@ -683,6 +688,10 @@ class CoordinatorPersistence:
             if row is not None:
                 row.status = self.RoundStatus.FINALIZED
                 row.finalized_at = datetime.now(UTC)
+                if merkle_root is not None:
+                    row.merkle_root = merkle_root
+                if merkle_leaves is not None:
+                    row.merkle_leaves = json.dumps(sorted(merkle_leaves))
                 db.commit()
 
     def save_recovery_state(self, round_number: int, state: dict) -> None:

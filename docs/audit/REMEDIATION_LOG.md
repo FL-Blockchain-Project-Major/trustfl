@@ -1,5 +1,20 @@
 # TrustFL Audit Remediation Log
 
+## WP4: Persisted and Verifiable Merkle Commitments (2026-12-22)
+- **Scope**: Persist round Merkle commitments in the database, expose round & inclusion-proof endpoints with tenant scoping, display in the dashboard, and verify rounds 1–3 via `scripts/verify_round.py` in `compose-e2e`.
+- **Branch**: `wp/4-merkle-commitments` (from `main` at `939ee572`).
+- **Changes**:
+  - `packages/crypto/trustfl_crypto/merkle.py`: Documented odd-leaf promotion, added `leaves` property and `get_proof_by_index()`.
+  - `apps/api/api/db/models.py` & `apps/api/migrations/versions/5b3c_round_merkle_commitments.py`: Added nullable, reversible `merkle_root` and `merkle_leaves` columns on `rounds`.
+  - `apps/coordinator/persistence.py` (`finalize_round`) & `apps/coordinator/network/server.py`: Persisted `merkle_root` and `merkle_leaves` inside the fenced `FINALIZED` transaction.
+  - `apps/api/api/routers/rounds.py`, `apps/api/api/services/round_service.py`, `apps/api/api/schemas/rounds.py`: Added `GET /rounds/{round_id}` and `GET /rounds/{round_id}/updates/{client_id}/proof` with `require_permission("read")` and `require_federation_access`.
+  - `apps/dashboard/app/rounds/page.tsx`: Displayed `merkle_root` and commitment status.
+  - `scripts/verify_round.py` & `.github/workflows/ci.yml`: Added `--api-url` verification mode and wired rounds 1–3 verification into `compose-e2e`.
+- **Tests**: `tests/unit/test_wp4_merkle_persistence_and_api.py` (3 tests), `tests/unit/test_crypto_o1_merkle.py`, `tests/unit/test_coordinator_o1_round_merkle.py`.
+
+## Dashboard Browser E2E (Catch-up, 2026-12-21)
+- **Scope**: Added Playwright browser E2E test (`apps/dashboard/tests/e2e/`) verifying real login redirect and blockchain tab rendering in `compose-e2e` (`939ee572`).
+
 ## WP3b: Request Authentication Wiring (2026-12-20)
 - **Scope**: Complete S5/S6 by wiring body-bound request authentication and per-client submission limits into real coordinator/client HTTP paths.
 - **Branch**: `wp/3b-request-auth-wired` (from `main`).

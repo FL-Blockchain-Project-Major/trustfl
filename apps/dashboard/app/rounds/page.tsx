@@ -34,13 +34,14 @@ export default async function RoundsPage() {
               <th className="px-6 py-3 font-medium">Participating Clients</th>
               <th className="px-6 py-3 font-medium">Aggregation Status</th>
               <th className="px-6 py-3 font-medium">Model Version</th>
+              <th className="px-6 py-3 font-medium">Merkle Root</th>
               <th className="px-6 py-3 font-medium">Transaction Info</th>
             </tr>
           </thead>
           <tbody className="divide-y text-sm">
             {rounds.length === 0 ? (
               <tr>
-                <td colSpan={5} className="px-6 py-4 text-center text-gray-500">No rounds found.</td>
+                <td colSpan={6} className="px-6 py-4 text-center text-gray-500">No rounds found.</td>
               </tr>
             ) : (
               rounds.map((r) => {
@@ -58,6 +59,15 @@ export default async function RoundsPage() {
                       </span>
                     </td>
                     <td className="px-6 py-4">{r.model_version || 'Initial'}</td>
+                    <td className="px-6 py-4 font-mono text-xs">
+                      {r.merkle_root ? (
+                        <span title={r.merkle_root} className="text-green-700">
+                          {r.merkle_root.slice(0, 12)}... (Committed)
+                        </span>
+                      ) : (
+                        <span className="text-gray-400">Pending</span>
+                      )}
+                    </td>
                     <td className="px-6 py-4">
                       {roundTx ? (
                         <div className="flex flex-col">
