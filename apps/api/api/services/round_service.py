@@ -1,14 +1,21 @@
+import json
 import logging
 from datetime import UTC, datetime
 
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from apps.api.api.db.models import Round, RoundStatus
+from apps.api.api.db.models import Round, RoundStatus, Update
 from apps.api.api.repositories.federations import FederationRepository
 from apps.api.api.repositories.rounds import RoundRepository
-from apps.api.api.schemas.rounds import RoundCreate, RoundStatusUpdate
+from apps.api.api.schemas.rounds import (
+    MerkleProofOut,
+    MerkleProofStepOut,
+    RoundCreate,
+    RoundStatusUpdate,
+)
 from apps.api.api.security.auth import AuthContext, require_federation_access
+from packages.crypto.trustfl_crypto.merkle import MerkleTree
 
 logger = logging.getLogger(__name__)
 
@@ -43,6 +50,50 @@ class RoundService:
         if not r:
             raise HTTPException(status.HTTP_404_NOT_FOUND, f"Round '{round_id}' not found")
         return r
+
+    def get_for_context(self, round_id: str, context: AuthContext) -> Round:
+        rnd = self.get_or_404(round_id)
+        require_federation_access(context, rnd.federation_id)
+        return rnd
+
+    def get_update_proof(self, round_id: str, client_id: str, context: AuthContext) -> MerkleProofOut:
+        rnd = self.get_for_context(round_id, context)
+        if not rnd.merkle_root or not rnd.merkle_leaves:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                f"Merkle commitment not available for round '{round_id}'",
+            )
+        update = (
+            self.repo.db.query(Update)
+            .filter(Update.round_id == round_id, Update.client_id == client_id)
+            .first()
+        )
+        if update is None:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                f"Update for client '{client_id}' in round '{round_id}' not found",
+            )
+        leaf_hash = str(update.artifact_hash or update.id or update.client_id)
+        leaves = json.loads(rnd.merkle_leaves)
+        tree = MerkleTree(leaves)
+        try:
+            proof = tree.get_proof(leaf_hash)
+        except ValueError as exc:
+            raise HTTPException(
+                status.HTTP_404_NOT_FOUND,
+                f"Leaf '{leaf_hash}' not in round '{round_id}' Merkle tree",
+            ) from exc
+        verified = tree.root_hex == rnd.merkle_root and MerkleTree.verify_proof(
+            leaf_hash, proof, rnd.merkle_root
+        )
+        return MerkleProofOut(
+            round_id=round_id,
+            client_id=client_id,
+            leaf_hash=leaf_hash,
+            merkle_root=rnd.merkle_root,
+            proof=[MerkleProofStepOut(sibling_hex=s.sibling_hex, is_left=s.is_left) for s in proof],
+            verified=verified,
+        )
 
     def list_by_federation(self, federation_id: str, context: AuthContext) -> list[Round]:
         require_federation_access(context, federation_id)

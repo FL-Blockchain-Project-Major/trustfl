@@ -19,7 +19,12 @@ class MerkleProofStep:
 
 
 class MerkleTree:
-    """Domain-separated SHA-256 Merkle tree over deterministically sorted update hashes."""
+    """Domain-separated SHA-256 Merkle tree over deterministically sorted update hashes.
+
+    Leaf hashes use prefix ``0x00`` and internal nodes use prefix ``0x01`` to prevent
+    second-preimage attacks. Odd nodes at any level are promoted unchanged to the next
+    level (no duplication).
+    """
 
     def __init__(self, items: list[bytes | str]) -> None:
         if not items:
@@ -43,9 +48,13 @@ class MerkleTree:
     def root_hex(self) -> str:
         return self._levels[-1][0].hex()
 
-    def get_proof(self, item: bytes | str) -> list[MerkleProofStep]:
-        raw = item.encode("utf-8") if isinstance(item, str) else item
-        idx = self._items.index(raw)
+    @property
+    def leaves(self) -> tuple[bytes, ...]:
+        return tuple(self._items)
+
+    def get_proof_by_index(self, idx: int) -> list[MerkleProofStep]:
+        if idx < 0 or idx >= len(self._items):
+            raise IndexError(f"Leaf index {idx} out of range for {len(self._items)} leaves")
         proof: list[MerkleProofStep] = []
         for level in self._levels[:-1]:
             is_right_node = idx % 2 == 1
@@ -59,6 +68,11 @@ class MerkleTree:
                 )
             idx //= 2
         return proof
+
+    def get_proof(self, item: bytes | str) -> list[MerkleProofStep]:
+        raw = item.encode("utf-8") if isinstance(item, str) else item
+        idx = self._items.index(raw)
+        return self.get_proof_by_index(idx)
 
     @staticmethod
     def verify_proof(item: bytes | str, proof: list[MerkleProofStep], root_hex: str) -> bool:

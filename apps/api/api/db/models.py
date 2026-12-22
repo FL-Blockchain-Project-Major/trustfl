@@ -121,6 +121,8 @@ class Round(Base):
     status = Column(SAEnum(RoundStatus), default=RoundStatus.CREATED, nullable=False)
     model_version = Column(String(128), nullable=True)
     global_model_artifact_id = Column(String(128), nullable=True)
+    merkle_root = Column(String(128), nullable=True)
+    merkle_leaves = Column(Text, nullable=True)
     recovery_state = Column(Text, nullable=True)
     started_at = Column(DateTime(timezone=True), nullable=True)
     finalized_at = Column(DateTime(timezone=True), nullable=True)

@@ -1664,6 +1664,7 @@ class CoordinatorState:
                 "round_id": round_id,
                 "parameters": parameters,
                 "merkle_root": merkle_root,
+                "merkle_leaves": sorted(update_hashes),
                 "model_version": model_version,
                 "update_ids": [u["update_id"] for u in updates if u.get("update_id")],
                 "artifact_saved": False,
@@ -1808,7 +1809,11 @@ class CoordinatorState:
             if self.persistence and self.blockchain_client:
                 self.persistence.mark_blockchain_processed(event_key)
             if self.persistence:
-                self.persistence.finalize_round(round_id)
+                self.persistence.finalize_round(
+                    round_id,
+                    merkle_root=commit_state.get("merkle_root"),
+                    merkle_leaves=commit_state.get("merkle_leaves"),
+                )
 
         with self.lock:
             if self.current_round != round_id:
