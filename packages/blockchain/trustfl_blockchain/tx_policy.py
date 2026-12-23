@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+import os
+from dataclasses import dataclass, field
+
 _REVERT_MARKERS = (
     "execution reverted",
     "revert",
@@ -38,3 +41,28 @@ def is_deterministic_revert(error_message: str) -> bool:
 def detect_reorg(initial_block_hash: str, confirmed_block_hash: str) -> bool:
     """Return True if the block hash changed after confirmation depth (chain reorg)."""
     return bool(initial_block_hash) and initial_block_hash != confirmed_block_hash
+
+
+def _env_int(name: str, default: int) -> int:
+    try:
+        return int(os.getenv(name, str(default)))
+    except ValueError:
+        return default
+
+
+@dataclass(frozen=True)
+class TxPolicy:
+    """Runtime transaction policy used by BlockchainClient._send_tx_with_retry.
+
+    Currently enforced: gas buffer on the estimated gas, and no retry of
+    deterministic reverts. compute_eip1559_fees / detect_reorg are helpers that
+    are not yet called from the send path.
+    """
+
+    gas_buffer_pct: int = field(default_factory=lambda: _env_int("BLOCKCHAIN_GAS_BUFFER_PCT", 20))
+
+    def buffered_gas(self, estimated_gas: int) -> int:
+        return apply_gas_buffer(estimated_gas, self.gas_buffer_pct)
+
+    def should_retry(self, error_message: str) -> bool:
+        return not is_deterministic_revert(error_message)
