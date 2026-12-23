@@ -6,6 +6,17 @@ from typing import Any
 import numpy as np
 
 
+def evaluate_aggregate_gate(
+    baseline_loss: float | None,
+    candidate_loss: float | None,
+    max_degradation: float = 0.25,
+) -> bool:
+    """Held-out evaluation gate: reject an aggregate if loss degrades beyond max_degradation."""
+    if baseline_loss is None or candidate_loss is None:
+        return True
+    return candidate_loss <= baseline_loss * (1.0 + max_degradation)
+
+
 def clip_update_numpy(
     params: list[Any],
     ref_params: list[Any] | None,
