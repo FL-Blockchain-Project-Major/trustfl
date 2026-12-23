@@ -1,5 +1,14 @@
 # TrustFL Audit Remediation Log
 
+## WP7: Differential Privacy Wiring & ZKP Honesty (2026-12-23)
+- **Scope**: Complete O5 (client DP accountant persistence, budget exhaustion stop, epsilon reporting) and O4 (ZKP honesty + multi-party trusted-setup ceremony runbook).
+- **Branch**: `wp/7-privacy-zkp-honesty` (from `main`).
+- **Changes**:
+  - `packages/crypto/trustfl_crypto/dp.py`: Added `GaussianAccountant.save()` / `load()` for cross-restart budget persistence.
+  - `apps/client/network/agent.py`: Wired `GaussianAccountant` persistence and `dp_epsilon_spent` / `dp_epsilon_budget` reporting behind `TRUSTFL_DP_ENABLED` (default `false`); training stops on budget exhaustion.
+  - `docs/runbooks/zkp_trusted_setup_ceremony.md`: Added step-by-step `snarkjs` Powers of Tau + Phase 2 ceremony runbook (`BLOCKED-ON-HUMAN`; setup is development-grade until ceremony runs).
+- **Tests**: `tests/unit/test_wp7_dp_and_zkp.py`, `tests/unit/test_crypto_o5_dp.py`, `tests/unit/test_zkp_o4_vkey_pin.py`.
+
 ## WP5: Wire Previously Unused Security/Infra Modules (2026-12-23)
 - **Scope**: Wired `key_signer` (S11), `tx_policy` (O3), `binary_transport` (O6), `safe_store` (O7), and `oidc_rbac` (O9) into runtime entry points.
 - **Branch**: `wp/5-wire-unused-modules` (from `main`).

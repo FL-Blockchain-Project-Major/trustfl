@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import json
 import math
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -45,6 +47,31 @@ class GaussianAccountant:
         self.epsilon_spent += step
         self.rounds_accounted += 1
         return self.epsilon_spent
+
+    def save(self, path: str | Path) -> None:
+        p = Path(path)
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(
+            json.dumps(
+                {
+                    "epsilon_budget": self.epsilon_budget,
+                    "delta": self.delta,
+                    "epsilon_spent": self.epsilon_spent,
+                    "rounds_accounted": self.rounds_accounted,
+                }
+            ),
+            encoding="utf-8",
+        )
+
+    @classmethod
+    def load(cls, path: str | Path, epsilon_budget: float, delta: float = 1e-5) -> GaussianAccountant:
+        p = Path(path)
+        acc = cls(epsilon_budget=epsilon_budget, delta=delta)
+        if p.exists():
+            data = json.loads(p.read_text(encoding="utf-8"))
+            acc.epsilon_spent = float(data.get("epsilon_spent", 0.0))
+            acc.rounds_accounted = int(data.get("rounds_accounted", 0))
+        return acc
 
 
 def apply_client_dp(

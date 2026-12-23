@@ -517,15 +517,30 @@ class DistributedClientAgent:
             try:
                 res = self.train_fn(round_id, global_params, config)
                 if os.getenv("TRUSTFL_DP_ENABLED", "false").strip().lower() == "true":
-                    from packages.crypto.trustfl_crypto.dp import DPConfig, apply_client_dp
+                    from packages.crypto.trustfl_crypto.dp import (
+                        DPConfig,
+                        GaussianAccountant,
+                        apply_client_dp,
+                    )
 
                     params, num_ex, metrics = res
                     dp_cfg = DPConfig(
                         enabled=True,
                         clip_norm=float(os.getenv("TRUSTFL_DP_CLIP_NORM", "1.0")),
                         noise_multiplier=float(os.getenv("TRUSTFL_DP_NOISE_MULTIPLIER", "1.1")),
+                        epsilon_budget=float(os.getenv("TRUSTFL_DP_EPSILON_BUDGET", "10.0")),
                     )
-                    params = apply_client_dp(params, global_params or None, dp_cfg)
+                    dp_state_path = os.getenv(
+                        "TRUSTFL_DP_STATE_PATH", f"/tmp/trustfl_dp_{self.client_id}.json"
+                    )
+                    accountant = GaussianAccountant.load(
+                        dp_state_path, epsilon_budget=dp_cfg.epsilon_budget, delta=dp_cfg.delta
+                    )
+                    params = apply_client_dp(params, global_params or None, dp_cfg, accountant=accountant)
+                    accountant.save(dp_state_path)
+                    if isinstance(metrics, dict):
+                        metrics["dp_epsilon_spent"] = round(accountant.epsilon_spent, 4)
+                        metrics["dp_epsilon_budget"] = dp_cfg.epsilon_budget
                     res = (params, num_ex, metrics)
                 result_holder[0] = res
             except Exception as exc:
