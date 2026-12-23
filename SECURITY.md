@@ -33,8 +33,8 @@ requires an allow-listed Ed25519 proof of possession and rejects identities
 whose lifecycle is not `ACTIVE`. Public keys are immutable until an explicit
 rotation, which requires re-enrollment.
 
-Private keys remain on clients. Production requires an external KMS or secret
-manager configuration via `CLIENT_KEY_STORE`; the API stores only public keys
+Private keys remain on clients (currently local Ed25519 key files; KMS/Vault
+signing is not yet wired into the client runtime); the API stores only public keys
 and lifecycle metadata. Legacy single-secret authentication and automatic
 enrollment are rejected in production.
 
@@ -81,3 +81,8 @@ signature control.
 ## Audit Remediation Status (2026-12-14)
 - **Implemented**: Dashboard session middleware (`apps/dashboard/middleware.ts`), registration proof-of-possession before state mutation, round shape quarantine, coordinator `fencing_token` checks, `ENVIRONMENT` defaulting to `production`, `allow_nan=False` canonical JSON, HSTS/CSP/Permissions-Policy headers, and ZKP verification-key SHA-256 pinning.
 - **Remaining / Human-Gated**: External smart contract audit, multi-party Groth16 trusted-setup ceremony, KMS/HSM provider selection, and multi-host WAN / live Postgres 2-instance acceptance runs (`NOT EXECUTED / NOT ACCEPTED` until run in target infra).
+
+## Known limitations
+
+- **Not yet wired in runtime**: Vault/KMS key signer (`S11`), full OIDC authorization-code + JWKS verification (`O9`), held-out evaluation gate (`S10`), binary transport (`O6`), and `SafeLocalArtifactStore` (`O7`).
+- **Human-gated**: Smart contract audit & multisig (`O2`), Groth16 trusted-setup ceremony (`O4`), and Sepolia redeployment.

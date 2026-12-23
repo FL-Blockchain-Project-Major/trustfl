@@ -1653,10 +1653,16 @@ class CoordinatorState:
                 clip_norm=float(os.getenv("TRUSTFL_CLIP_NORM", "10.0")),
             )
             model_version = hash_parameters(parameters)
-            update_hashes = [
-                str(u.get("artifact_hash") or u.get("update_id") or u.get("client_id", ""))
-                for u in updates
-            ]
+            import re
+
+            update_hashes: list[str] = []
+            for u in updates:
+                ah = str(u.get("artifact_hash") or "").strip().lower()
+                if not re.fullmatch(r"[0-9a-f]{64}", ah):
+                    raise ValueError(
+                        f"Update {u.get('update_id') or u.get('client_id')} missing valid 64-hex SHA-256 artifact_hash"
+                    )
+                update_hashes.append(ah)
             merkle_root = MerkleTree(update_hashes).root_hex
             if self.persistence:
                 self.persistence.transition_round(round_id, {"AGGREGATING"}, "COMMITTING")

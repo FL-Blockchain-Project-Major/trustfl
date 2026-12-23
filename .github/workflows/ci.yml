@@ -142,6 +142,8 @@ jobs:
           cache-dependency-path: packages/zkp/package-lock.json
       - name: Validate repository supply-chain policy
         run: python scripts/validate_supply_chain.py
+      - name: Check documentation claims
+        run: python scripts/check_doc_claims.py
       - name: Validate production deployment configuration
         run: python scripts/validate_deployment.py
       - name: Audit Python dependencies

@@ -3,7 +3,13 @@ from sqlalchemy.orm import Session
 
 from apps.api.api.db.session import get_db
 from apps.api.api.schemas.common import APIResponse
-from apps.api.api.schemas.rounds import MerkleProofOut, RoundCreate, RoundOut, RoundStatusUpdate
+from apps.api.api.schemas.rounds import (
+    MerkleProofOut,
+    RoundArtifactRefOut,
+    RoundCreate,
+    RoundOut,
+    RoundStatusUpdate,
+)
 from apps.api.api.security.auth import AuthContext, require_permission
 from apps.api.api.services.round_service import RoundService
 
@@ -53,6 +59,16 @@ def get_update_proof(
 ):  # noqa: B008
     proof = service.get_update_proof(round_id, client_id, context)
     return APIResponse(data=proof)
+
+
+@router.get("/{round_id}/artifacts", response_model=APIResponse[list[RoundArtifactRefOut]])
+def get_round_artifacts(
+    round_id: str,
+    context: AuthContext = Depends(require_permission("read")),  # noqa: B008
+    service: RoundService = Depends(get_service),  # noqa: B008
+):  # noqa: B008
+    artifacts = service.get_round_artifacts(round_id, context)
+    return APIResponse(data=artifacts)
 
 
 @router.put(
