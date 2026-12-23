@@ -103,3 +103,74 @@ class EncryptedFileSigner(Signer):
     def sign(self, message: bytes) -> str:
         sig = self._private_key.sign(message)
         return base64.b64encode(sig).decode("ascii")
+
+
+class VaultTransitSigner(Signer):
+    """Ed25519 signer backed by HashiCorp Vault Transit secrets engine."""
+
+    def __init__(self, vault_addr: str, token: str, key_name: str = "trustfl-coordinator") -> None:
+        self._vault_addr = vault_addr.rstrip("/")
+        self._token = token
+        self._key_name = key_name
+        self._cached_pub_b64: str | None = None
+
+    @property
+    def key_id(self) -> str:
+        return f"vault:{self._key_name}"
+
+    @property
+    def public_key_b64(self) -> str:
+        if self._cached_pub_b64 is None:
+            import urllib.request
+
+            req = urllib.request.Request(
+                f"{self._vault_addr}/v1/transit/keys/{self._key_name}",
+                headers={"X-Vault-Token": self._token},
+            )
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                data = json.loads(resp.read().decode("utf-8"))["data"]
+            latest = str(data["latest_version"])
+            self._cached_pub_b64 = data["keys"][latest]["public_key"]
+        return self._cached_pub_b64
+
+    def sign(self, message: bytes) -> str:
+        import urllib.request
+
+        payload = json.dumps({"input": base64.b64encode(message).decode("ascii")}).encode("utf-8")
+        req = urllib.request.Request(
+            f"{self._vault_addr}/v1/transit/sign/{self._key_name}",
+            data=payload,
+            headers={"X-Vault-Token": self._token, "Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            sig = json.loads(resp.read().decode("utf-8"))["data"]["signature"]
+        return sig.split(":")[-1]
+
+
+def build_signer_from_env(
+    key_path: str | Path,
+    passphrase: str | None = None,
+    key_name: str = "trustfl-coordinator",
+) -> Signer:
+    """Build a Signer from environment configuration, refusing raw env keys in production."""
+    from packages.env_safety import is_production_like
+
+    raw_env_vars = ("COORDINATOR_PRIVATE_KEY_B64", "CLIENT_PRIVATE_KEY_B64", "TRUSTFL_PRIVATE_KEY")
+    if is_production_like() and any(os.getenv(v) for v in raw_env_vars):
+        if os.getenv("TRUSTFL_ALLOW_RAW_ENV_KEYS", "").lower() != "true":
+            raise RuntimeError(
+                "Refusing raw key material in environment variables in production "
+                "(set TRUSTFL_ALLOW_RAW_ENV_KEYS=true to override)"
+            )
+
+    backend = os.getenv("TRUSTFL_SIGNER_BACKEND", "").lower()
+    vault_addr = os.getenv("VAULT_ADDR")
+    vault_token = os.getenv("VAULT_TOKEN")
+    if backend == "vault" or (is_production_like() and vault_addr and vault_token):
+        if not vault_addr or not vault_token:
+            raise RuntimeError("VAULT_ADDR and VAULT_TOKEN are required for VaultTransitSigner")
+        return VaultTransitSigner(vault_addr=vault_addr, token=vault_token, key_name=key_name)
+
+    resolved_passphrase = passphrase or os.getenv("TRUSTFL_KEY_PASSPHRASE") or "trustfl-dev-passphrase"
+    return EncryptedFileSigner(path=key_path, passphrase=resolved_passphrase)

@@ -11,6 +11,8 @@ from typing import Any
 from web3 import Web3
 from web3.exceptions import ContractLogicError
 
+from packages.blockchain.trustfl_blockchain.tx_policy import TxPolicy
+
 logger = logging.getLogger(__name__)
 
 
@@ -59,6 +61,7 @@ class BlockchainClient:
         self.max_retries = max_retries
         self.finality_blocks = max(1, int(os.getenv("BLOCKCHAIN_FINALITY_BLOCKS", "1")))
         self.transaction_recorder = transaction_recorder
+        self.tx_policy = TxPolicy()
         self._tx_lock = threading.RLock()
         self._nonce_lock = threading.Lock()
         self._next_nonce: int | None = None
@@ -149,6 +152,8 @@ class BlockchainClient:
                         tx = contract_func.build_transaction(
                             {"from": self.account.address, "nonce": nonce}
                         )
+                        if tx.get("gas"):
+                            tx["gas"] = self.tx_policy.buffered_gas(int(tx["gas"]))
                         signed_tx = self.account.sign_transaction(tx)
                         tx_hash = self.w3.eth.send_raw_transaction(signed_tx.raw_transaction)
                         self._next_nonce = nonce + 1
@@ -195,6 +200,21 @@ class BlockchainClient:
                     return False
                 except Exception as e:
                     logger.warning(f"{error_context} exception on attempt {attempt + 1}: {e}")
+                    if tx_hash is None and not self.tx_policy.should_retry(str(e)):
+                        # Deterministic revert before broadcast: retrying cannot help.
+                        with self._nonce_lock:
+                            self._next_nonce = None
+                        self._record_transaction(
+                            contract_name,
+                            function_name,
+                            entity_id,
+                            entity_type,
+                            None,
+                            "FAILED",
+                            str(e),
+                        )
+                        logger.error(f"{error_context} reverted (not retried): {e}")
+                        return False
                     if tx_hash is not None:
                         self._pending_transactions[entity_key] = {
                             "tx_hash": tx_hash.hex(),

@@ -1,5 +1,16 @@
 # TrustFL Audit Remediation Log
 
+## WP5: Wire Previously Unused Security/Infra Modules (2026-12-23)
+- **Scope**: Wired `key_signer` (S11), `tx_policy` (O3), `binary_transport` (O6), `safe_store` (O7), and `oidc_rbac` (O9) into runtime entry points.
+- **Branch**: `wp/5-wire-unused-modules` (from `main`).
+- **Changes**:
+  - `key_signer` (S11): Added `VaultTransitSigner` and `build_signer_from_env()` (refusing raw env keys in production unless overridden), wired into `apps/coordinator/network/server.py`, added `vault` compose profile in `docker-compose.yml` and `docs/runbooks/vault_production.md`.
+  - `tx_policy` (O3): Wired `TxPolicy` into `packages/blockchain/trustfl_blockchain/client.py` and added admin-only `POST /blockchain/transactions/{tx_id}/retry` in `apps/api/api/routers/blockchain.py`.
+  - `binary_transport` (O6): Wired `encode_weights_npz` / `decode_weights_npz` into `apps/client/network/agent.py` and `apps/coordinator/network/server.py`.
+  - `safe_store` (O7): Wired `SafeLocalArtifactStore` into `packages/storage/trustfl_storage/client.py`.
+  - `oidc_rbac` (O9): Added Google OIDC claim verification (`verify_google_id_claims`, `resolve_oidc_role_from_env`, `/auth/oidc/callback`) and mounted `oidc_router` in `apps/api/main.py`.
+- **Tests**: `tests/unit/test_wp5_wire_unused_modules.py` (2 passing, including OIDC fail-closed cases).
+
 ## WP6: Smart Contract Hardening & On-Chain Merkle Recording (2026-12-22)
 - **Scope**: Harden `TrainingRoundRegistry.sol` with OpenZeppelin `Pausable`, `bytes32` hashes, two-step admin handover, and on-chain `merkleRoot` recording; add Hardhat fuzz/invariant tests, Slither CI, Sepolia env-only config + runbook, and Python client/verifier updates.
 - **Branch**: `wp/6-contracts-hardening` (from `main` at `3b49ce34`).
