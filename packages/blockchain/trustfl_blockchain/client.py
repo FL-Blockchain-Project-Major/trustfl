@@ -11,6 +11,8 @@ from typing import Any
 from web3 import Web3
 from web3.exceptions import ContractLogicError
 
+from packages.blockchain.trustfl_blockchain.tx_policy import TxPolicy
+
 logger = logging.getLogger(__name__)
 
 
@@ -59,6 +61,7 @@ class BlockchainClient:
         self.max_retries = max_retries
         self.finality_blocks = max(1, int(os.getenv("BLOCKCHAIN_FINALITY_BLOCKS", "1")))
         self.transaction_recorder = transaction_recorder
+        self.tx_policy = TxPolicy()
         self._tx_lock = threading.RLock()
         self._nonce_lock = threading.Lock()
         self._next_nonce: int | None = None

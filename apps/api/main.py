@@ -178,6 +178,9 @@ app.add_middleware(AuditLogMiddleware)
 app.add_middleware(GlobalRateLimitMiddleware)
 
 # Include routers
+from apps.api.api.security.oidc_rbac import oidc_router  # noqa: E402
+
+app.include_router(oidc_router)
 app.include_router(health.router)
 app.include_router(federations.router)
 app.include_router(clients.router)

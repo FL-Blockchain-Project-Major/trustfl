@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException, Request, status
 
+from apps.api.api.security.oidc_rbac import GOOGLE_OIDC_CLIENT_ID, OIDCPrincipal  # noqa: F401
 from packages.env_safety import get_environment
 
 

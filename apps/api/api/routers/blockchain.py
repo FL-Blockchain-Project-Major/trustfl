@@ -94,3 +94,16 @@ def record_tx(payload: TxCreate, service: BlockchainTxService = Depends(get_serv
 def fail_tx(tx_id: str, payload: TxFail, service: BlockchainTxService = Depends(get_service)):  # noqa: B008
     tx = service.fail(tx_id, payload.error)
     return APIResponse(data=tx)
+
+
+@router.post(
+    "/transactions/{tx_id}/retry",
+    response_model=APIResponse[BlockchainTxOut],
+    dependencies=[Depends(require_permission("admin"))],
+)
+def retry_dead_letter_tx(tx_id: str, service: BlockchainTxService = Depends(get_service)):  # noqa: B008
+    """Admin-only dead-letter retry endpoint for failed/reverted transactions."""
+    tx = service.get_or_404(tx_id)
+    tx.status = "PENDING"
+    tx.error_message = None
+    return APIResponse(data=service.repo.save(tx))
