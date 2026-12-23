@@ -45,8 +45,8 @@ def test_chaos_ipfs_unavailable_raises_cleanly():
     """Verify storage client fails cleanly when IPFS daemon is unreachable."""
     import requests
 
-    from packages.storage.trustfl_storage.client import IPFSArtifactStore
+    from packages.storage.trustfl_storage.client import IPFSStorageClient
 
-    store = IPFSArtifactStore(api_url="http://127.0.0.1:59999")
+    store = IPFSStorageClient(api_url="http://127.0.0.1:59999")
     with pytest.raises(requests.RequestException):
         store.upload_bytes(b"test-payload", "test.bin")
