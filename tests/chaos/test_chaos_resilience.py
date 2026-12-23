@@ -49,4 +49,4 @@ def test_chaos_ipfs_unavailable_raises_cleanly():
 
     store = IPFSStorageClient(api_url="http://127.0.0.1:59999")
     with pytest.raises(requests.RequestException):
-        store.save_artifact(b"test-payload", "test.bin")
+        store.save_artifact(b"test-payload", "test.bin", round_id=1)
