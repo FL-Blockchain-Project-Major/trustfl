@@ -172,6 +172,9 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         uri = art.get("storage_uri")
         cid = art.get("ipfs_cid")
+        if uri and str(uri).startswith("ipfs://"):  # resolve through the gateway, not as a local path
+            cid = cid or str(uri)[len("ipfs://") :]
+            uri = None
         fetch_url = uri if uri else (f"{args.ipfs_gateway.rstrip('/')}/{cid}" if cid else None)
         if not fetch_url:
             print(f"FAIL round={full_round_id}: update {uid} has no storage_uri or ipfs_cid", file=sys.stderr)

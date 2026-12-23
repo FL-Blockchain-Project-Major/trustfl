@@ -5,7 +5,7 @@ from datetime import UTC, datetime
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from apps.api.api.db.models import ModelArtifact, Round, RoundStatus, Update
+from apps.api.api.db.models import ModelArtifact, Round, RoundStatus, Update, UpdateStatus
 from apps.api.api.repositories.federations import FederationRepository
 from apps.api.api.repositories.rounds import RoundRepository
 from apps.api.api.schemas.rounds import (
@@ -101,7 +101,10 @@ class RoundService:
         rows = (
             self.repo.db.query(Update, ModelArtifact)
             .join(ModelArtifact, Update.artifact_id == ModelArtifact.id)
-            .filter(Update.round_id == round_id)
+            # Only updates that were aggregated are Merkle leaves; rejected or still-pending
+            # updates must not appear here or verification would count them.
+            .filter(Update.round_id == round_id, Update.status == UpdateStatus.AGGREGATED)
+            .order_by(Update.id)
             .all()
         )
         return [
@@ -110,8 +113,8 @@ class RoundService:
                 client_id=upd.client_id,
                 artifact_id=art.id,
                 artifact_hash=upd.artifact_hash or art.sha256_hash,
-                storage_uri=art.storage_uri,
-                ipfs_cid=art.ipfs_cid,
+                storage_uri=art.uri,  # ModelArtifact.uri: "ipfs://<cid>" or "file://<path>"
+                ipfs_cid=art.uri.removeprefix("ipfs://") if art.uri.startswith("ipfs://") else None,
             )
             for upd, art in rows
         ]
