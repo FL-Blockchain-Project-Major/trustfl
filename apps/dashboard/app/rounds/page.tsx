@@ -5,6 +5,7 @@ export default async function RoundsPage() {
   let rounds: any[] = [];
   let updates: any[] = [];
   let bctx: any[] = [];
+  const proofsByRoundClient: Record<string, any> = {};
 
   try {
     federations = await fetchAPI('/federations/');
@@ -13,6 +14,21 @@ export default async function RoundsPage() {
       rounds = await fetchAPI(`/rounds/federation/${fedId}`);
       
       updates = await fetchAPI(`/updates/federation/${fedId}`);
+
+      await Promise.all(
+        rounds
+          .filter((r) => Boolean(r.merkle_root))
+          .flatMap((r) =>
+            updates
+              .filter((u) => u.round_id === r.id)
+              .map(async (u) => {
+                const proof = await fetchAPI(`/rounds/${r.id}/updates/${u.client_id}/proof`).catch(() => null);
+                if (proof) {
+                  proofsByRoundClient[`${r.id}:${u.client_id}`] = proof;
+                }
+              })
+          )
+      );
 
       bctx = await fetchAPI('/blockchain/transactions/public').catch((err) => {
         console.error('Transactions unavailable:', err);
@@ -61,9 +77,23 @@ export default async function RoundsPage() {
                     <td className="px-6 py-4">{r.model_version || 'Initial'}</td>
                     <td className="px-6 py-4 font-mono text-xs">
                       {r.merkle_root ? (
-                        <span title={r.merkle_root} className="text-green-700">
-                          {r.merkle_root.slice(0, 12)}... (Committed)
-                        </span>
+                        <div className="space-y-1">
+                          <span title={r.merkle_root} className="text-green-700">
+                            {r.merkle_root.slice(0, 12)}... (Committed)
+                          </span>
+                          {roundUpdates.map((u) => {
+                            const proof = proofsByRoundClient[`${r.id}:${u.client_id}`];
+                            if (!proof) return null;
+                            return (
+                              <div key={u.id} className="flex items-center gap-1 text-[11px]">
+                                <span className="text-gray-600">{u.client_id}:</span>
+                                <span className={proof.verified ? 'px-1.5 py-0.5 rounded bg-green-100 text-green-800' : 'px-1.5 py-0.5 rounded bg-red-100 text-red-800'}>
+                                  {proof.verified ? 'Verified' : 'Unverified'}
+                                </span>
+                              </div>
+                            );
+                          })}
+                        </div>
                       ) : (
                         <span className="text-gray-400">Pending</span>
                       )}

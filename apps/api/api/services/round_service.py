@@ -5,12 +5,13 @@ from datetime import UTC, datetime
 from fastapi import HTTPException, status
 from sqlalchemy.orm import Session
 
-from apps.api.api.db.models import Round, RoundStatus, Update
+from apps.api.api.db.models import ModelArtifact, Round, RoundStatus, Update, UpdateStatus
 from apps.api.api.repositories.federations import FederationRepository
 from apps.api.api.repositories.rounds import RoundRepository
 from apps.api.api.schemas.rounds import (
     MerkleProofOut,
     MerkleProofStepOut,
+    RoundArtifactRefOut,
     RoundCreate,
     RoundStatusUpdate,
 )
@@ -94,6 +95,29 @@ class RoundService:
             proof=[MerkleProofStepOut(sibling_hex=s.sibling_hex, is_left=s.is_left) for s in proof],
             verified=verified,
         )
+
+    def get_round_artifacts(self, round_id: str, context: AuthContext) -> list[RoundArtifactRefOut]:
+        self.get_for_context(round_id, context)
+        rows = (
+            self.repo.db.query(Update, ModelArtifact)
+            .join(ModelArtifact, Update.artifact_id == ModelArtifact.id)
+            # Only updates that were aggregated are Merkle leaves; rejected or still-pending
+            # updates must not appear here or verification would count them.
+            .filter(Update.round_id == round_id, Update.status == UpdateStatus.AGGREGATED)
+            .order_by(Update.id)
+            .all()
+        )
+        return [
+            RoundArtifactRefOut(
+                update_id=upd.id,
+                client_id=upd.client_id,
+                artifact_id=art.id,
+                artifact_hash=upd.artifact_hash or art.sha256_hash,
+                storage_uri=art.uri,  # ModelArtifact.uri: "ipfs://<cid>" or "file://<path>"
+                ipfs_cid=art.uri.removeprefix("ipfs://") if art.uri.startswith("ipfs://") else None,
+            )
+            for upd, art in rows
+        ]
 
     def list_by_federation(self, federation_id: str, context: AuthContext) -> list[Round]:
         require_federation_access(context, federation_id)

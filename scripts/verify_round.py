@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import importlib.util
 import json
 import os
@@ -28,10 +29,12 @@ def _load_merkle_tree():
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module  # dataclasses resolves annotations through sys.modules
     spec.loader.exec_module(module)
-    return module.MerkleTree
+    return module
 
 
-MerkleTree = _load_merkle_tree()
+_merkle_module = _load_merkle_tree()
+MerkleTree = _merkle_module.MerkleTree
+normalize_artifact_hash = _merkle_module.normalize_artifact_hash
 
 
 def _fetch_json(url: str, api_key: str | None) -> dict:
@@ -49,6 +52,56 @@ def _fetch_json(url: str, api_key: str | None) -> dict:
         raise RuntimeError(f"cannot fetch {url}: {exc}") from exc
 
 
+def _fetch_bytes(url: str, api_key: str | None = None) -> bytes:
+    if url.startswith("file://"):
+        return Path(url[7:]).read_bytes()
+    if not url.startswith(("http://", "https://")):
+        return Path(url).read_bytes()
+    headers = {}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"HTTP {exc.code} from {url}") from exc
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError(f"cannot fetch {url}: {exc}") from exc
+
+
+def _eth_call_get_round_merkle_root(rpc_url: str, registry: str, round_id: int) -> str:
+    # Selector for getRoundMerkleRoot(uint256): 0x2b8b7537 (or computed via keccak256)
+    # Using JSON-RPC eth_call with stdlib urllib.request
+    selector = "2b8b7537"
+    data = "0x" + selector + f"{round_id:064x}"
+    payload = json.dumps(
+        {
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "eth_call",
+            "params": [{"to": registry, "data": data}, "latest"],
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        rpc_url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+        raise RuntimeError(f"RPC call failed: {exc}") from exc
+    if "error" in body:
+        raise RuntimeError(f"RPC error: {body['error']}")
+    result = str(body.get("result") or "")
+    if result.startswith("0x"):
+        result = result[2:]
+    return result.lower().zfill(64)[-64:]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Verify TrustFL round Merkle root")
     parser.add_argument("--round-id", type=int, required=True)
@@ -56,7 +109,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--hashes", nargs="+", default=None, help="Accepted update hashes")
     parser.add_argument("--api-url", default=None, help="API base URL (e.g. http://localhost:8000)")
     parser.add_argument("--federation-id", default="fed-default", help="Federation ID")
-    parser.add_argument("--api-key", default=None, help="API key (defaults to API_ADMIN_KEY env)")
+    parser.add_argument("--api-key", default=None, help="API read/admin key (defaults to API_READ_KEY or API_ADMIN_KEY)")
+    parser.add_argument("--ipfs-gateway", default=os.getenv("IPFS_GATEWAY_URL", "http://localhost:8080/ipfs"), help="IPFS gateway base URL")
     parser.add_argument("--rpc-url", default=None, help="Optional Ethereum RPC URL for on-chain check")
     parser.add_argument(
         "--round-registry-address",
@@ -83,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
         print("FAIL: either --hashes or --api-url must be provided", file=sys.stderr)
         return 1
 
-    api_key = args.api_key or os.getenv("API_ADMIN_KEY")
+    api_key = args.api_key or os.getenv("API_READ_KEY") or os.getenv("API_ADMIN_KEY")
     base = args.api_url.rstrip("/")
     full_round_id = f"{args.federation_id}_round{args.round_id}"
     try:
@@ -97,18 +151,62 @@ def main(argv: list[str] | None = None) -> int:
         print(f"FAIL round={full_round_id}: no merkle_root stored", file=sys.stderr)
         return 1
 
+    persisted_leaves = rnd_data.get("merkle_leaves")
     try:
-        upd_resp = _fetch_json(f"{base}/updates/round/{full_round_id}", api_key)
+        art_resp = _fetch_json(f"{base}/rounds/{full_round_id}/artifacts", api_key)
     except RuntimeError as exc:
         print(f"FAIL round={full_round_id}: {exc}", file=sys.stderr)
         return 1
-    updates = upd_resp.get("data") or []
-    accepted = [u for u in updates if str(u.get("status", "")).upper() in {"AGGREGATED", "VERIFIED"}]
-    if not accepted:
-        print(f"FAIL round={full_round_id}: no accepted updates found", file=sys.stderr)
+    artifacts = art_resp.get("data") or []
+    if not artifacts:
+        print(f"FAIL round={full_round_id}: no accepted artifacts found", file=sys.stderr)
         return 1
 
-    leaves = [str(u.get("artifact_hash") or u.get("id") or u.get("client_id", "")) for u in accepted]
+    verified_hashes: list[str] = []
+    for art in artifacts:
+        uid = art.get("update_id") or art.get("client_id") or "unknown"
+        try:
+            expected_hash = normalize_artifact_hash(art.get("artifact_hash"))
+        except ValueError as exc:
+            print(f"FAIL round={full_round_id}: update {uid} {exc}", file=sys.stderr)
+            return 1
+        uri = art.get("storage_uri")
+        cid = art.get("ipfs_cid")
+        if uri and str(uri).startswith("ipfs://"):  # resolve through the gateway, not as a local path
+            cid = cid or str(uri)[len("ipfs://") :]
+            uri = None
+        fetch_url = uri if uri else (f"{args.ipfs_gateway.rstrip('/')}/{cid}" if cid else None)
+        if not fetch_url:
+            print(f"FAIL round={full_round_id}: update {uid} has no storage_uri or ipfs_cid", file=sys.stderr)
+            return 1
+        try:
+            raw = _fetch_bytes(fetch_url, api_key if fetch_url.startswith(base) else None)
+        except Exception as exc:
+            print(f"FAIL round={full_round_id}: update {uid} artifact fetch failed: {exc}", file=sys.stderr)
+            return 1
+        actual_hash = hashlib.sha256(raw).hexdigest().lower()
+        if actual_hash != expected_hash:
+            print(
+                f"FAIL round={full_round_id}: update {uid} artifact tampered (sha256 {actual_hash} != {expected_hash})",
+                file=sys.stderr,
+            )
+            return 1
+        verified_hashes.append(actual_hash)
+
+    leaves = list(persisted_leaves) if persisted_leaves is not None else sorted(verified_hashes)
+    # Rounds finalized before leaf normalization hold "sha256:<hex>" leaves; compare by digest.
+    # The tree itself is rebuilt from the leaves exactly as stored.
+    try:
+        persisted_digests = sorted(normalize_artifact_hash(x) for x in (persisted_leaves or []))
+    except ValueError:
+        persisted_digests = None
+    if persisted_leaves is not None and persisted_digests != sorted(verified_hashes):
+        print(
+            f"FAIL round={full_round_id}: persisted merkle_leaves do not match verified artifact hashes",
+            file=sys.stderr,
+        )
+        return 1
+
     tree = MerkleTree(leaves)
     if tree.root_hex != stored_root:
         print(
@@ -117,22 +215,13 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 1
     if args.rpc_url and args.round_registry_address:
-        from web3 import Web3
-
-        w3 = Web3(Web3.HTTPProvider(args.rpc_url))
-        abi = [
-            {
-                "inputs": [{"internalType": "uint256", "name": "roundId", "type": "uint256"}],
-                "name": "getRoundMerkleRoot",
-                "outputs": [{"internalType": "bytes32", "name": "", "type": "bytes32"}],
-                "stateMutability": "view",
-                "type": "function",
-            }
-        ]
-        contract = w3.eth.contract(
-            address=Web3.to_checksum_address(args.round_registry_address), abi=abi
-        )
-        on_chain_hex = bytes(contract.functions.getRoundMerkleRoot(args.round_id).call()).hex()
+        try:
+            on_chain_hex = _eth_call_get_round_merkle_root(
+                args.rpc_url, args.round_registry_address, args.round_id
+            )
+        except RuntimeError as exc:
+            print(f"FAIL round={full_round_id}: {exc}", file=sys.stderr)
+            return 1
         if on_chain_hex != stored_root:
             print(
                 f"FAIL round={full_round_id}: on-chain {on_chain_hex} != stored {stored_root}",

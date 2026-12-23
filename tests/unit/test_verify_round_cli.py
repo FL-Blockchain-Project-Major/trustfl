@@ -7,6 +7,7 @@ ModuleNotFoundError in compose-e2e) and authenticated with ``X-API-Key``, which 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -22,11 +23,12 @@ from packages.crypto.trustfl_crypto.merkle import MerkleTree
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "verify_round.py"
 API_KEY = "test-admin-key"
-HASHES = ["a" * 64, "b" * 64, "c" * 64]  # odd leaf count on purpose
-ROOT = MerkleTree(HASHES).root_hex
+BLOBS = [b"model-weights-1", b"model-weights-2", b"model-weights-3"]  # odd leaf count on purpose
+HASHES = [hashlib.sha256(b).hexdigest() for b in BLOBS]
+ROOT = MerkleTree(sorted(HASHES)).root_hex
 
 
-def _make_server(stored_root: str, updates: list[dict]) -> HTTPServer:
+def _make_server(stored_root: str, updates: list[dict], leaves: list[str] | None = None) -> HTTPServer:
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # silence
             pass
@@ -37,8 +39,8 @@ def _make_server(stored_root: str, updates: list[dict]) -> HTTPServer:
                 self.end_headers()
                 return
             if self.path == "/rounds/fed-default_round1":
-                body = {"data": {"merkle_root": stored_root}}
-            elif self.path == "/updates/round/fed-default_round1":
+                body = {"data": {"merkle_root": stored_root, "merkle_leaves": leaves}}
+            elif self.path == "/rounds/fed-default_round1/artifacts":
                 body = {"data": updates}
             else:
                 self.send_response(404)
@@ -56,11 +58,17 @@ def _make_server(stored_root: str, updates: list[dict]) -> HTTPServer:
     return server
 
 
-def _updates(hashes: list[str]) -> list[dict]:
-    return [
-        {"client_id": f"client_{i}", "status": "AGGREGATED", "artifact_hash": h}
-        for i, h in enumerate(hashes)
-    ]
+def _updates(tmp_path: Path, blobs: list[bytes], advertised: list[str] | None = None) -> list[dict]:
+    """Accepted updates as the API returns them: real 'sha256:<hex>' hashes and a fetchable artifact."""
+    rows = []
+    for i, blob in enumerate(blobs):
+        f = tmp_path / f"artifact_{i}.bin"
+        f.write_bytes(blob)
+        digest = advertised[i] if advertised else hashlib.sha256(blob).hexdigest()
+        rows.append(
+            {"update_id": f"u{i}", "client_id": f"client_{i}", "artifact_hash": f"sha256:{digest}", "storage_uri": str(f)}
+        )
+    return rows
 
 
 # CI runs the script on the bare runner (standard library only). Simulate that by making every
@@ -102,8 +110,8 @@ def _run(port: int, tmp_path: Path, key: str | None = API_KEY) -> subprocess.Com
 def serve():
     servers: list[HTTPServer] = []
 
-    def start(stored_root: str, updates: list[dict]) -> int:
-        server = _make_server(stored_root, updates)
+    def start(stored_root: str, updates: list[dict], leaves: list[str] | None = None) -> int:
+        server = _make_server(stored_root, updates, leaves)
         servers.append(server)
         return server.server_address[1]
 
@@ -113,26 +121,27 @@ def serve():
 
 
 def test_matching_root_passes(serve, tmp_path):
-    result = _run(serve(ROOT, _updates(HASHES)), tmp_path)
+    result = _run(serve(ROOT, _updates(tmp_path, BLOBS), sorted(HASHES)), tmp_path)
     assert result.returncode == 0, result.stderr
     assert f"OK round=fed-default_round1: root={ROOT}" in result.stdout
 
 
-def test_tampered_update_hash_fails(serve, tmp_path):
-    tampered = [HASHES[0], "d" * 64, HASHES[2]]
-    result = _run(serve(ROOT, _updates(tampered)), tmp_path)
+def test_stored_artifact_that_no_longer_matches_its_hash_fails(serve, tmp_path):
+    mutated = [BLOBS[0], b"mutated-on-disk", BLOBS[2]]
+    # The API still advertises the original hashes; the stored bytes were changed afterwards.
+    result = _run(serve(ROOT, _updates(tmp_path, mutated, HASHES), sorted(HASHES)), tmp_path)
     assert result.returncode == 1
-    assert "FAIL" in result.stderr and "!= stored" in result.stderr
+    assert "FAIL" in result.stderr and "tampered" in result.stderr and "u1" in result.stderr
 
 
 def test_missing_update_fails(serve, tmp_path):
-    result = _run(serve(ROOT, _updates(HASHES[:2])), tmp_path)
+    result = _run(serve(ROOT, _updates(tmp_path, BLOBS[:2], HASHES[:2]), sorted(HASHES[:2])), tmp_path)
     assert result.returncode == 1
     assert "FAIL" in result.stderr
 
 
 def test_wrong_api_key_is_a_clear_failure_not_a_traceback(serve, tmp_path):
-    result = _run(serve(ROOT, _updates(HASHES)), tmp_path, key="wrong-key")
+    result = _run(serve(ROOT, _updates(tmp_path, BLOBS), sorted(HASHES)), tmp_path, key="wrong-key")
     assert result.returncode == 1
     assert "FAIL" in result.stderr and "401" in result.stderr
     assert "Traceback" not in result.stderr

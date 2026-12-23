@@ -173,8 +173,7 @@ Production clients use durable Ed25519 identities. Registration creates a
 `PENDING` enrollment; an administrator must approve it before the client can
 heartbeat or submit updates. `SUSPENDED` and `REVOKED` identities are rejected,
 public keys cannot be replaced in place, and key rotation returns the identity
-to `PENDING`. Private keys stay client-side and must be provisioned through an
-external secret manager (`CLIENT_KEY_STORE=kms` or `secret_manager`); they are
+to `PENDING`. Private keys stay client-side (currently stored as local Ed25519 key files; KMS/Vault signing in `key_signer.py` is not yet wired into the client runtime) and are
 never sent to the API or stored in the database.
 
 ### Recovery and consistency
@@ -187,6 +186,11 @@ idempotency keys and bounded exponential retries, so an RPC outage leaves
 operator-visible recovery work rather than losing the event. A queued or
 submitted event must not be treated as final until the configured blockchain
 confirmation policy has been satisfied.
+
+## Known limitations
+
+- **Human-gated**: External smart contract audit and multisig signer addresses (`O2`), multi-party Groth16 trusted-setup ceremony (`O4`, development-grade until run), Sepolia contract redeployment, and multi-host WAN / `kind` cluster drills.
+- **Open / Partial**: Vault/KMS key signer (`S11`), OIDC authorization-code flow (`O9`), held-out evaluation gate (`S10`), binary transport (`O6`), safe local artifact store (`O7`), rate-limiter/audit-log updates (`S9`), and client registration deadline/jitter (`S12`).
 
 ---
 

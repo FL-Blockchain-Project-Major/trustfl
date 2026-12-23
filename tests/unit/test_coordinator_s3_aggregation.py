@@ -1,4 +1,11 @@
+import hashlib
+
 from apps.coordinator.network.server import CoordinatorState
+
+
+def _h(tag: str) -> str:
+    """A real-format artifact hash ('sha256:<hex>'), as storage writes it."""
+    return "sha256:" + hashlib.sha256(tag.encode()).hexdigest()
 
 
 def test_round1_malformed_shape_quarantined_and_round_completes(monkeypatch):
@@ -13,6 +20,7 @@ def test_round1_malformed_shape_quarantined_and_round_completes(monkeypatch):
         "c1": {
             "client_id": "c1",
             "update_id": "u1",
+            "artifact_hash": _h("u1"),
             "parameters": [[1.0, 2.0]],
             "num_examples": 10,
             "metrics": {"loss": 0.5},
@@ -20,6 +28,7 @@ def test_round1_malformed_shape_quarantined_and_round_completes(monkeypatch):
         "c2": {
             "client_id": "c2",
             "update_id": "u2",
+            "artifact_hash": _h("u2"),
             "parameters": [[3.0, 4.0]],
             "num_examples": 10,
             "metrics": {"loss": 0.5},
@@ -27,6 +36,7 @@ def test_round1_malformed_shape_quarantined_and_round_completes(monkeypatch):
         "c3": {
             "client_id": "c3",
             "update_id": "u3",
+            "artifact_hash": _h("u3"),
             "parameters": [[9.0, 9.0, 9.0]],
             "num_examples": 10,
             "metrics": {"loss": 0.5},
