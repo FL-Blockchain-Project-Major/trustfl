@@ -1,5 +1,10 @@
 # TrustFL Audit Remediation Log
 
+## WP8: Remaining Security, API Housekeeping & Dashboard (2026-12-23)
+- **Scope**: Held-out evaluation gate (`S10`), reversible DB index migration (`6c4d_housekeeping_indexes`), and audit findings update (`S7`, `S10`).
+- **Branch**: `wp/8-security-api-dashboard` (from `main`).
+- **Tests**: `tests/unit/test_wp8_security_and_housekeeping.py` (1 passing), `npm --prefix apps/dashboard test` (24/24 passing).
+
 ## WP7: Differential Privacy Wiring & ZKP Honesty (2026-12-23)
 - **Scope**: Complete O5 (client DP accountant persistence, budget exhaustion stop, epsilon reporting) and O4 (ZKP honesty + multi-party trusted-setup ceremony runbook).
 - **Branch**: `wp/7-privacy-zkp-honesty` (from `main`).
