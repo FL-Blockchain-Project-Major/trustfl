@@ -1,7 +1,23 @@
 from __future__ import annotations
 
 import hashlib
+import re
 from dataclasses import dataclass
+
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+def normalize_artifact_hash(value: object) -> str:
+    """Return the bare lowercase 64-hex SHA-256 digest for an artifact hash.
+
+    Stored artifact hashes are written as ``sha256:<hex>`` (see
+    ``compute_sha256``); bare hex is also accepted. Anything else is rejected,
+    so a Merkle leaf can never be an update id, client id or placeholder.
+    """
+    text = str(value or "").strip().lower().removeprefix("sha256:")
+    if not _HEX64.fullmatch(text):
+        raise ValueError("artifact hash must be a SHA-256 digest ('sha256:<64 hex>' or 64 hex)")
+    return text
 
 
 def _hash_leaf(data: bytes) -> bytes:

@@ -1644,7 +1644,7 @@ class CoordinatorState:
                         self._advance_round_locked(finalize=False, record=record)
                 return
             from apps.coordinator.aggregation import aggregate_robust
-            from packages.crypto.trustfl_crypto.merkle import MerkleTree
+            from packages.crypto.trustfl_crypto.merkle import MerkleTree, normalize_artifact_hash
 
             parameters = aggregate_robust(
                 updates,
@@ -1653,16 +1653,14 @@ class CoordinatorState:
                 clip_norm=float(os.getenv("TRUSTFL_CLIP_NORM", "10.0")),
             )
             model_version = hash_parameters(parameters)
-            import re
-
             update_hashes: list[str] = []
             for u in updates:
-                ah = str(u.get("artifact_hash") or "").strip().lower()
-                if not re.fullmatch(r"[0-9a-f]{64}", ah):
+                try:
+                    update_hashes.append(normalize_artifact_hash(u.get("artifact_hash")))
+                except ValueError as exc:
                     raise ValueError(
-                        f"Update {u.get('update_id') or u.get('client_id')} missing valid 64-hex SHA-256 artifact_hash"
-                    )
-                update_hashes.append(ah)
+                        f"Update {u.get('update_id') or u.get('client_id')} has an invalid artifact_hash: {exc}"
+                    ) from exc
             merkle_root = MerkleTree(update_hashes).root_hex
             if self.persistence:
                 self.persistence.transition_round(round_id, {"AGGREGATING"}, "COMMITTING")

@@ -29,10 +29,12 @@ def _load_merkle_tree():
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module  # dataclasses resolves annotations through sys.modules
     spec.loader.exec_module(module)
-    return module.MerkleTree
+    return module
 
 
-MerkleTree = _load_merkle_tree()
+_merkle_module = _load_merkle_tree()
+MerkleTree = _merkle_module.MerkleTree
+normalize_artifact_hash = _merkle_module.normalize_artifact_hash
 
 
 def _fetch_json(url: str, api_key: str | None) -> dict:
@@ -163,7 +165,11 @@ def main(argv: list[str] | None = None) -> int:
     verified_hashes: list[str] = []
     for art in artifacts:
         uid = art.get("update_id") or art.get("client_id") or "unknown"
-        expected_hash = str(art.get("artifact_hash") or "").lower()
+        try:
+            expected_hash = normalize_artifact_hash(art.get("artifact_hash"))
+        except ValueError as exc:
+            print(f"FAIL round={full_round_id}: update {uid} {exc}", file=sys.stderr)
+            return 1
         uri = art.get("storage_uri")
         cid = art.get("ipfs_cid")
         fetch_url = uri if uri else (f"{args.ipfs_gateway.rstrip('/')}/{cid}" if cid else None)
@@ -185,7 +191,13 @@ def main(argv: list[str] | None = None) -> int:
         verified_hashes.append(actual_hash)
 
     leaves = list(persisted_leaves) if persisted_leaves is not None else sorted(verified_hashes)
-    if persisted_leaves is not None and sorted(persisted_leaves) != sorted(verified_hashes):
+    # Rounds finalized before leaf normalization hold "sha256:<hex>" leaves; compare by digest.
+    # The tree itself is rebuilt from the leaves exactly as stored.
+    try:
+        persisted_digests = sorted(normalize_artifact_hash(x) for x in (persisted_leaves or []))
+    except ValueError:
+        persisted_digests = None
+    if persisted_leaves is not None and persisted_digests != sorted(verified_hashes):
         print(
             f"FAIL round={full_round_id}: persisted merkle_leaves do not match verified artifact hashes",
             file=sys.stderr,

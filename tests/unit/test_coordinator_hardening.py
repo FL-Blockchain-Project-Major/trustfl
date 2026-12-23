@@ -1,9 +1,16 @@
 """Regression tests for coordinator admission and quorum safety."""
 
+import hashlib
 import time
 
 from apps.coordinator.network import server
 from apps.coordinator.network.server import CoordinatorState
+
+
+def _h(tag: str) -> str:
+    """A real-format artifact hash ('sha256:<hex>'), as storage writes it."""
+    return "sha256:" + hashlib.sha256(tag.encode()).hexdigest()
+
 
 
 def _registered_state() -> CoordinatorState:
@@ -66,8 +73,8 @@ def test_timeout_defers_aggregation_while_valid_update_is_inflight():
     # is still completing storage/blockchain persistence.
     with state.lock:
         state.pending_updates = {
-            "client-1": {"client_id": "client-1", "parameters": [[1.0]], "num_examples": 1, "metrics": {}},
-            "client-2": {"client_id": "client-2", "parameters": [[3.0]], "num_examples": 1, "metrics": {}},
+            "client-1": {"client_id": "client-1", "artifact_hash": _h("client-1"), "parameters": [[1.0]], "num_examples": 1, "metrics": {}},
+            "client-2": {"client_id": "client-2", "artifact_hash": _h("client-2"), "parameters": [[3.0]], "num_examples": 1, "metrics": {}},
         }
         state._inflight_updates.add("client-3")
         state.round_start_time = time.time() - 1.0
@@ -82,6 +89,7 @@ def test_timeout_defers_aggregation_while_valid_update_is_inflight():
         state._inflight_updates.remove("client-3")
         state.pending_updates["client-3"] = {
             "client_id": "client-3",
+            "artifact_hash": _h("client-3"),
             "parameters": [[5.0]],
             "num_examples": 1,
             "metrics": {},
