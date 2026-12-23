@@ -1,5 +1,10 @@
 # TrustFL Audit Remediation Log
 
+## WP9: Operations, Helm HA/DR, Observability & Chaos Tests (2026-12-23)
+- **Scope**: Helm ZKP PVC + backup CronJob, restore script, Alertmanager config + alert runbooks, real chaos resilience tests, and WAN/cluster drill runbook (`BLOCKED-ON-HUMAN`).
+- **Branch**: `wp/9-ops-and-tests` (from `main`).
+- **Tests**: `tests/chaos/test_chaos_resilience.py` (2 passing).
+
 ## WP8: Remaining Security, API Housekeeping & Dashboard (2026-12-23)
 - **Scope**: Held-out evaluation gate (`S10`), reversible DB index migration (`6c4d_housekeeping_indexes`), and audit findings update (`S7`, `S10`).
 - **Branch**: `wp/8-security-api-dashboard` (from `main`).
