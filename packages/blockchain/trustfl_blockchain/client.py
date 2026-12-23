@@ -1,3 +1,4 @@
+import hashlib
 import json
 import logging
 import os
@@ -11,6 +12,16 @@ from web3 import Web3
 from web3.exceptions import ContractLogicError
 
 logger = logging.getLogger(__name__)
+
+
+def _to_bytes32(value: str) -> bytes:
+    cleaned = value[2:] if value.startswith("0x") else value
+    if len(cleaned) == 64:
+        try:
+            return bytes.fromhex(cleaned)
+        except ValueError:
+            pass
+    return hashlib.sha256(value.encode("utf-8")).digest()
 
 
 class BlockchainClient:
@@ -328,11 +339,12 @@ class BlockchainClient:
         """Create a new training round."""
         with self._tx_lock:
             existing = self.round_registry.functions.getRound(round_id).call()
-            if int(existing[2]) != 0:
+            # TrainingRound is (inputModelHash, outputModelHash, merkleRoot, status)
+            if int(existing[3]) != 0:
                 return True
             logger.info(f"Creating round {round_id} on-chain...")
             return self._send_tx_with_retry(
-                self.round_registry.functions.createRound(round_id, global_model_version),
+                self.round_registry.functions.createRound(round_id, _to_bytes32(global_model_version)),
                 f"create_round({round_id})",
                 contract_name="TrainingRoundRegistry",
                 function_name="createRound",
@@ -346,7 +358,7 @@ class BlockchainClient:
             if "TrainingRoundRegistry:createRound:round:" + str(round_id) in self._pending_transactions:
                 self.reconcile_pending()
             existing = self.round_registry.functions.getRound(round_id).call()
-            status = int(existing[2])
+            status = int(existing[3])  # (inputModelHash, outputModelHash, merkleRoot, status)
             if status == 2:  # Active
                 return True
             if status != 1:  # Created
@@ -366,25 +378,36 @@ class BlockchainClient:
                 entity_type="round",
             )
 
-    def finalize_round(self, round_id: int, new_global_model_version: str) -> bool:
-        """Finalize a training round with new global model hash."""
+    def finalize_round(
+        self, round_id: int, new_global_model_version: str, merkle_root: str = ""
+    ) -> bool:
+        """Finalize a training round with new global model hash and Merkle root."""
+        model_b32 = _to_bytes32(new_global_model_version)
+        root_b32 = _to_bytes32(merkle_root) if merkle_root else _to_bytes32(new_global_model_version)
         with self._tx_lock:
             existing = self.round_registry.functions.getRound(round_id).call()
-            status = int(existing[2])
+            status = int(existing[3])
             if status == 3:
-                return existing[1] == new_global_model_version
+                return existing[1] == model_b32 and existing[2] == root_b32
             if status != 2:
                 logger.error("Cannot finalize round %d with on-chain status %d", round_id, status)
                 return False
             logger.info(f"Finalizing round {round_id} on-chain...")
             return self._send_tx_with_retry(
-                self.round_registry.functions.finalizeRound(round_id, new_global_model_version),
+                self.round_registry.functions.finalizeRound(round_id, model_b32, root_b32),
                 f"finalize_round({round_id})",
                 contract_name="TrainingRoundRegistry",
                 function_name="finalizeRound",
                 entity_id=str(round_id),
                 entity_type="round",
             )
+
+    def get_round_merkle_root(self, round_id: int) -> str | None:
+        """Read the on-chain Merkle root (hex) for a finalized round."""
+        root_bytes = self.round_registry.functions.getRoundMerkleRoot(round_id).call()
+        if not root_bytes or root_bytes == b"\x00" * 32:
+            return None
+        return bytes(root_bytes).hex()
 
     def submit_update(
         self, update_id: str, round_id: int, client_id: str, artifact_hash: str, nonce: str

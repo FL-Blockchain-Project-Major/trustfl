@@ -23,6 +23,15 @@ export default {
       type: "http",
       url: process.env.HARDHAT_RPC_URL ?? "http://127.0.0.1:8545",
     },
+    ...(process.env.SEPOLIA_RPC_URL
+      ? {
+          sepolia: {
+            type: "http",
+            url: process.env.SEPOLIA_RPC_URL,
+            accounts: process.env.DEPLOYER_PRIVATE_KEY ? [process.env.DEPLOYER_PRIVATE_KEY] : [],
+          },
+        }
+      : {}),
   },
   plugins: [sortArtifactsPlugin, toolbox],
   paths: {

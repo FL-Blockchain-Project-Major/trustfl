@@ -1,5 +1,11 @@
 # TrustFL Audit Remediation Log
 
+## WP6: Smart Contract Hardening & On-Chain Merkle Recording (2026-12-22)
+- **Scope**: Harden `TrainingRoundRegistry.sol` with OpenZeppelin `Pausable`, `bytes32` hashes, two-step admin handover, and on-chain `merkleRoot` recording; add Hardhat fuzz/invariant tests, Slither CI, Sepolia env-only config + runbook, and Python client/verifier updates.
+- **Branch**: `wp/6-contracts-hardening` (from `main` at `3b49ce34`).
+- **BLOCKED-ON-HUMAN**: External smart contract audit and multisig signer addresses (marked in `FINDINGS.md` and `docs/runbooks/contract_deployment.md`).
+- **Tests**: `npm --prefix packages/contracts test` (26 passing, including 3 new hardening/fuzz tests); `tests/unit/test_wp6_blockchain_client_merkle.py` (2 passing).
+
 ## WP4: Persisted and Verifiable Merkle Commitments (2026-12-22)
 - **Scope**: Persist round Merkle commitments in the database, expose round & inclusion-proof endpoints with tenant scoping, display in the dashboard, and verify rounds 1–3 via `scripts/verify_round.py` in `compose-e2e`.
 - **Branch**: `wp/4-merkle-commitments` (from `main` at `939ee572`).

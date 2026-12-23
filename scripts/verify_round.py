@@ -57,6 +57,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--api-url", default=None, help="API base URL (e.g. http://localhost:8000)")
     parser.add_argument("--federation-id", default="fed-default", help="Federation ID")
     parser.add_argument("--api-key", default=None, help="API key (defaults to API_ADMIN_KEY env)")
+    parser.add_argument("--rpc-url", default=None, help="Optional Ethereum RPC URL for on-chain check")
+    parser.add_argument(
+        "--round-registry-address",
+        default=None,
+        help="Optional TrainingRoundRegistry address for on-chain check",
+    )
     args = parser.parse_args(argv)
 
     if args.hashes:
@@ -110,6 +116,29 @@ def main(argv: list[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+    if args.rpc_url and args.round_registry_address:
+        from web3 import Web3
+
+        w3 = Web3(Web3.HTTPProvider(args.rpc_url))
+        abi = [
+            {
+                "inputs": [{"internalType": "uint256", "name": "roundId", "type": "uint256"}],
+                "name": "getRoundMerkleRoot",
+                "outputs": [{"internalType": "bytes32", "name": "", "type": "bytes32"}],
+                "stateMutability": "view",
+                "type": "function",
+            }
+        ]
+        contract = w3.eth.contract(
+            address=Web3.to_checksum_address(args.round_registry_address), abi=abi
+        )
+        on_chain_hex = bytes(contract.functions.getRoundMerkleRoot(args.round_id).call()).hex()
+        if on_chain_hex != stored_root:
+            print(
+                f"FAIL round={full_round_id}: on-chain {on_chain_hex} != stored {stored_root}",
+                file=sys.stderr,
+            )
+            return 1
     print(f"OK round={full_round_id}: root={tree.root_hex} ({len(leaves)} updates)")
     return 0
 
