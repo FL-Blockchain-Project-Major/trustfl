@@ -9,7 +9,10 @@ from dataclasses import dataclass
 
 from fastapi import HTTPException, Request, status
 
-from apps.api.api.security.oidc_rbac import GOOGLE_OIDC_CLIENT_ID, OIDCPrincipal  # noqa: F401
+from apps.api.api.security.oidc_rbac import (
+    Role,
+    authenticate_oidc_session_cookie,
+)
 from packages.env_safety import get_environment
 
 
@@ -32,6 +35,18 @@ def authenticate(request: Request) -> AuthContext:
     current = getattr(request.state, "auth", None)
     if current is not None:
         return current
+    principal = authenticate_oidc_session_cookie(request)
+    if principal is not None:
+        role_map = {
+            Role.ADMIN: "admin",
+            Role.OPERATOR: "write",
+            Role.VIEWER: "read",
+        }
+        return AuthContext(
+            role=role_map[principal.role],
+            federations=principal.federations,
+            identity=principal.subject,
+        )
     if not _configured():
         return AuthContext("admin", frozenset({"*"}))
     supplied = request.headers.get("Authorization", "").removeprefix("Bearer ").strip()

@@ -94,7 +94,8 @@ async def add_security_headers(request: Request, call_next):
 async def require_production_api_key(request: Request, call_next):
     """Require a role-scoped API key for non-public production endpoints."""
     is_public = (
-        request.url.path in {"/health/", "/health/live", "/health/ready", "/metrics"}
+        request.url.path
+        in {"/health/", "/health/live", "/health/ready", "/metrics", "/auth/oidc/login", "/auth/oidc/callback"}
         or request.method == "OPTIONS"
     )
     configured = os.getenv("API_AUTH_REQUIRED")
@@ -104,6 +105,25 @@ async def require_production_api_key(request: Request, call_next):
         else get_environment() != "development"
     )
     if auth_required and not is_public:
+        from apps.api.api.security.auth import AuthContext
+        from apps.api.api.security.oidc_rbac import Role, authenticate_oidc_session_cookie
+
+        try:
+            oidc_principal = authenticate_oidc_session_cookie(request)
+        except HTTPException:
+            oidc_principal = None
+        if oidc_principal is not None:
+            role_map = {
+                Role.ADMIN: "admin",
+                Role.OPERATOR: "write",
+                Role.VIEWER: "read",
+            }
+            request.state.auth = AuthContext(
+                role=role_map[oidc_principal.role],
+                federations=oidc_principal.federations,
+                identity=oidc_principal.subject,
+            )
+            return await call_next(request)
         authorization = request.headers.get("Authorization", "")
         supplied = authorization.removeprefix("Bearer ").strip()
         role = (
