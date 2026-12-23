@@ -339,7 +339,8 @@ class BlockchainClient:
         """Create a new training round."""
         with self._tx_lock:
             existing = self.round_registry.functions.getRound(round_id).call()
-            if int(existing[2]) != 0:
+            # TrainingRound is (inputModelHash, outputModelHash, merkleRoot, status)
+            if int(existing[3]) != 0:
                 return True
             logger.info(f"Creating round {round_id} on-chain...")
             return self._send_tx_with_retry(
@@ -357,7 +358,7 @@ class BlockchainClient:
             if "TrainingRoundRegistry:createRound:round:" + str(round_id) in self._pending_transactions:
                 self.reconcile_pending()
             existing = self.round_registry.functions.getRound(round_id).call()
-            status = int(existing[2])
+            status = int(existing[3])  # (inputModelHash, outputModelHash, merkleRoot, status)
             if status == 2:  # Active
                 return True
             if status != 1:  # Created
