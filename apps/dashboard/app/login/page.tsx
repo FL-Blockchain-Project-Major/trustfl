@@ -63,6 +63,14 @@ export default function LoginPage() {
         >
           {loading ? "Signing in..." : "Sign in"}
         </button>
+        {process.env.NEXT_PUBLIC_OIDC_ENABLED === "true" && (
+          <a
+            href="/api/auth/oidc/login"
+            className="block w-full text-center rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 px-4 py-2 text-sm font-medium text-slate-100"
+          >
+            Sign in with Google
+          </a>
+        )}
       </form>
     </main>
   );
