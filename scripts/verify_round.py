@@ -35,6 +35,7 @@ def _load_merkle_tree():
 _merkle_module = _load_merkle_tree()
 MerkleTree = _merkle_module.MerkleTree
 normalize_artifact_hash = _merkle_module.normalize_artifact_hash
+build_round_commitment_bytes = _merkle_module.build_round_commitment_bytes
 
 
 def _fetch_json(url: str, api_key: str | None) -> dict:
@@ -116,6 +117,11 @@ def main(argv: list[str] | None = None) -> int:
         "--round-registry-address",
         default=None,
         help="Optional TrainingRoundRegistry address for on-chain check",
+    )
+    parser.add_argument(
+        "--require-coordinator-signature",
+        action="store_true",
+        help="Verify the coordinator Ed25519 signature over the canonical round commitment",
     )
     args = parser.parse_args(argv)
 
@@ -225,6 +231,39 @@ def main(argv: list[str] | None = None) -> int:
         if on_chain_hex != stored_root:
             print(
                 f"FAIL round={full_round_id}: on-chain {on_chain_hex} != stored {stored_root}",
+                file=sys.stderr,
+            )
+            return 1
+    if args.require_coordinator_signature:
+        import base64
+
+        try:
+            from cryptography.exceptions import InvalidSignature
+            from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+        except ImportError:
+            print(
+                f"FAIL round={full_round_id}: cryptography package is required for --require-coordinator-signature",
+                file=sys.stderr,
+            )
+            return 1
+        sig_b64 = rnd_data.get("coordinator_signature")
+        pub_b64 = rnd_data.get("coordinator_public_key")
+        model_hash = str(rnd_data.get("model_version") or "")
+        if not sig_b64 or not pub_b64:
+            print(
+                f"FAIL round={full_round_id}: missing coordinator_signature or coordinator_public_key",
+                file=sys.stderr,
+            )
+            return 1
+        commitment = build_round_commitment_bytes(
+            args.federation_id, args.round_id, stored_root, model_hash
+        )
+        try:
+            pub = Ed25519PublicKey.from_public_bytes(base64.b64decode(pub_b64))
+            pub.verify(base64.b64decode(sig_b64), commitment)
+        except (InvalidSignature, ValueError) as exc:
+            print(
+                f"FAIL round={full_round_id}: invalid coordinator signature: {exc}",
                 file=sys.stderr,
             )
             return 1

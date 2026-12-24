@@ -20,6 +20,24 @@ def normalize_artifact_hash(value: object) -> str:
     return text
 
 
+def build_round_commitment_bytes(
+    federation_id: str,
+    round_number: int,
+    merkle_root: str,
+    output_model_hash: str,
+) -> bytes:
+    """Canonical bytes signed by the coordinator for a finalized round commitment."""
+    norm_root = normalize_artifact_hash(merkle_root) if merkle_root else ""
+    try:
+        norm_model = normalize_artifact_hash(output_model_hash)
+    except ValueError:
+        norm_model = str(output_model_hash)
+    return (
+        b"trustfl-round-commitment-v1"
+        + f"|{federation_id}|{int(round_number)}|{norm_root}|{norm_model}".encode()
+    )
+
+
 def _hash_leaf(data: bytes) -> bytes:
     return hashlib.sha256(b"\x00" + data).digest()
 

@@ -54,9 +54,8 @@ def _env_int(name: str, default: int) -> int:
 class TxPolicy:
     """Runtime transaction policy used by BlockchainClient._send_tx_with_retry.
 
-    Currently enforced: gas buffer on the estimated gas, and no retry of
-    deterministic reverts. compute_eip1559_fees / detect_reorg are helpers that
-    are not yet called from the send path.
+    Enforces gas buffer, deterministic revert non-retry, EIP-1559 fee capping
+    via compute_eip1559_fees, and post-finality reorg detection via detect_reorg.
     """
 
     gas_buffer_pct: int = field(default_factory=lambda: _env_int("BLOCKCHAIN_GAS_BUFFER_PCT", 20))
