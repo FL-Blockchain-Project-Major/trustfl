@@ -70,6 +70,11 @@ coordinator:
     STORAGE_BACKEND: ipfs
     BLOCKCHAIN_ENABLED: "true"
   existingSecret: "trustfl-coordinator-keys"
+  signer:
+    backend: vault
+    vaultAddr: ""
+    vaultKeyName: "trustfl-coordinator"
+    tokenSecret: "trustfl-vault-token"
   allowlistConfigMap: "trustfl-client-allowlist"
   zkpArtifactsClaim: "trustfl-zkp-artifacts"
   databaseSecret: "trustfl-db"

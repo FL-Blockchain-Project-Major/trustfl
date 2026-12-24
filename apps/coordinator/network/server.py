@@ -38,7 +38,7 @@ from trustfl_crypto.request_auth import (
     verify_client_id_binding,
 )
 
-from packages.env_safety import get_environment, validate_production_safety
+from packages.env_safety import get_environment, is_production_like, validate_production_safety
 
 try:
     from trustfl_observability import metrics as observability_metrics
@@ -1713,10 +1713,24 @@ class CoordinatorState:
                 )
                 coord_sig = signer.sign(commitment)
                 coord_pub = signer.public_key_b64
-            elif __import__("packages.env_safety", fromlist=["is_production_like"]).is_production_like():
+            elif is_production_like():
                 logger.error("Refusing to finalize round %s in production without signer", round_id)
                 if self.persistence:
                     self.persistence.fail_round(round_id)
+                with self.lock:
+                    if self.current_round == round_id:
+                        self.pending_updates.clear()
+                        self._advance_round_locked(
+                            finalize=False,
+                            record={
+                                "round": round_id,
+                                "num_successful_clients": len(updates),
+                                "timed_out": timed_out,
+                                "status": "FAILED",
+                                "reason": "coordinator_signer_missing",
+                                "metrics": _avg_metrics([u["metrics"] for u in updates]),
+                            },
+                        )
                 return
             else:
                 logger.warning(
@@ -2561,6 +2575,11 @@ class CoordinatorServer:
             )
         else:
             self.signer = None
+        if is_production_like() and self.signer is None:
+            raise RuntimeError(
+                "Coordinator signer is required in production: "
+                "set TRUSTFL_SIGNER_BACKEND=vault or COORDINATOR_SIGNER_KEY_PATH"
+            )
 
         self.state = CoordinatorState(
             min_clients=min_clients,
