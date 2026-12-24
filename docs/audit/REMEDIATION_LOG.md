@@ -1,5 +1,12 @@
 # TrustFL Audit Remediation Log
 
+## PR-F2: Coordinator `/status` Scoping & Metrics Counters (2026-12-24)
+- **Scope**: Scope coordinator `/status` (minimal body for signed clients, full body for admin bearer key, 401 for unauthenticated) and add rate-limit & audit-event counters to `/metrics` (`S9`).
+- **Branch**: `fix/pr-f2-status-and-ops` (from `main` at `b88eaa01`).
+- **Changes**:
+  - `apps/coordinator/network/server.py`: Added `trustfl_coordinator_rate_limited_total` and `trustfl_coordinator_audit_events_total` to `/metrics`; split `/status` between admin bearer key (full body) and signed v2 client (minimal `{round_number, phase}`).
+- **Tests**: `tests/unit/test_pr_f2_status_and_ops.py`.
+
 ## PR-F1: Signer Factory & Encrypted Local Artifact Store (2026-12-24)
 - **Scope**: Wire `build_signer_from_env()` into `apps/client/network/agent.py` (`S11`) and `SafeLocalArtifactStore` + AES-256-GCM envelope encryption into `packages/storage/trustfl_storage/client.py` (`O7`).
 - **Branch**: `fix/pr-f1-signer-and-storage` (from `main` at `c788888d`).

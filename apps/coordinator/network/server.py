@@ -2153,6 +2153,12 @@ class _Handler(BaseHTTPRequestHandler):
                 "# HELP trustfl_coordinator_accepted_updates Number of accepted updates in current round",
                 "# TYPE trustfl_coordinator_accepted_updates gauge",
                 f"trustfl_coordinator_accepted_updates {int(st.get('received_updates') or 0)}",
+                "# HELP trustfl_coordinator_rate_limited_total Total rate-limited requests",
+                "# TYPE trustfl_coordinator_rate_limited_total counter",
+                f"trustfl_coordinator_rate_limited_total {int(getattr(self.state, '_rate_limited_total', 0))}",
+                "# HELP trustfl_coordinator_audit_events_total Total coordinator security audit events",
+                "# TYPE trustfl_coordinator_audit_events_total counter",
+                f"trustfl_coordinator_audit_events_total {int(getattr(self.state, '_audit_events_total', 0))}",
             ]
             body = ("\n".join(lines) + "\n").encode("utf-8")
             self.send_response(200)
@@ -2161,13 +2167,39 @@ class _Handler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(body)
             return
+        if self.path == "/status":
+            import hmac
+
+            admin_key = os.getenv("API_ADMIN_KEY", "")
+            auth_hdr = self.headers.get("Authorization", "")
+            supplied = auth_hdr.removeprefix("Bearer ").strip()
+            if (
+                admin_key
+                and auth_hdr.startswith("Bearer ")
+                and hmac.compare_digest(supplied.encode("utf-8"), admin_key.encode("utf-8"))
+            ):
+                self._respond_json(200, self.state.get_status())
+                return
+            if not self._protocol_supported():
+                return
+            cid = self.headers.get("X-TrustFL-Client-ID", "")
+            if not self._request_authorized(cid, b""):
+                self._respond_json(401, {"error": "authentication required"})
+                return
+            full_status = self.state.get_status()
+            self._respond_json(
+                200,
+                {
+                    "current_round": full_status.get("current_round"),
+                    "status": full_status.get("status"),
+                },
+            )
+            return
         if not self._protocol_supported():
             return
         cid = self.headers.get("X-TrustFL-Client-ID", "")
         if not self._request_authorized(cid, b""):
             self._respond_json(401, {"error": "authentication required"})
-        elif self.path == "/status":
-            self._respond_json(200, self.state.get_status())
         elif self.path.startswith("/round/instructions/"):
             requested_cid = self.path.split("/")[-1]
             if requested_cid != cid:
