@@ -24,6 +24,7 @@ def test_coordinator_status_scoping_and_metrics(monkeypatch):
     monkeypatch.setenv("API_ADMIN_KEY", "test-admin-key-f2")
     monkeypatch.setenv("COORDINATOR_REQUIRE_SIGNATURES", "true")
     monkeypatch.setenv("COORDINATOR_ENROLLMENT_TOKEN", "enroll-tok-f2")
+    monkeypatch.delenv("COORDINATOR_AUTH_TOKEN", raising=False)
 
     ident = ClientIdentity.generate("client-f2")
     server = CoordinatorServer("127.0.0.1", 0, min_clients=1, num_rounds=1, require_signatures=True)
@@ -65,6 +66,7 @@ def test_coordinator_status_scoping_and_metrics(monkeypatch):
 
         # /status with signed v2 client -> minimal body
         headers = signed_headers(ident, "GET", "/status", b"")
+        headers["Authorization"] = "Bearer enroll-tok-f2"
         code, body = _get(f"{base}/status", headers=headers)
         assert code == 200
         minimal = json.loads(body)
