@@ -33,8 +33,11 @@ def _client(build_gas=100_000, send_error=None):
     c.w3 = SimpleNamespace(
         eth=SimpleNamespace(
             get_transaction_count=lambda *_a, **_k: 7,
+            get_block=lambda *_a, **_k: {"baseFeePerGas": None, "hash": "0xblock"},
             send_raw_transaction=send_raw,
-            wait_for_transaction_receipt=lambda *_a, **_k: SimpleNamespace(status=1),
+            wait_for_transaction_receipt=lambda *_a, **_k: SimpleNamespace(
+                status=1, blockHash="0xblock", blockNumber=1
+            ),
         )
     )
     c._wait_for_finality = lambda _r: None
