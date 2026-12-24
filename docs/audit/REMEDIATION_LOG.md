@@ -1,5 +1,14 @@
 # TrustFL Audit Remediation Log
 
+## PR-F1: Signer Factory & Encrypted Local Artifact Store (2026-12-24)
+- **Scope**: Wire `build_signer_from_env()` into `apps/client/network/agent.py` (`S11`) and `SafeLocalArtifactStore` + AES-256-GCM envelope encryption into `packages/storage/trustfl_storage/client.py` (`O7`).
+- **Branch**: `fix/pr-f1-signer-and-storage` (from `main` at `c788888d`).
+- **Changes**:
+  - `packages/crypto/trustfl_crypto/key_signer.py`: Log loud `SECURITY WARNING` when `TRUSTFL_ALLOW_FILE_KEYS=true` is used in production.
+  - `apps/client/network/agent.py`: Build `self.request_signer` via `build_signer_from_env()` and route `_sign_request()` through Vault when `TRUSTFL_SIGNER_BACKEND=vault`.
+  - `packages/storage/trustfl_storage/client.py`: Back `LocalStorageClient` with `SafeLocalArtifactStore` and AES-256-GCM encryption via `TRUSTFL_ARTIFACT_ENCRYPTION_KEY_B64` (required in production).
+- **Tests**: `tests/unit/test_pr_f1_signer_and_storage.py` (Vault integration test skipped when `VAULT_ADDR`/`VAULT_TOKEN` are unset).
+
 ## WP9: Operations, Helm HA/DR, Observability & Chaos Tests (2026-12-23)
 - **Scope**: Helm ZKP PVC + backup CronJob, restore script, Alertmanager config + alert runbooks, real chaos resilience tests, and WAN/cluster drill runbook (`BLOCKED-ON-HUMAN`).
 - **Branch**: `wp/9-ops-and-tests` (from `main`).
