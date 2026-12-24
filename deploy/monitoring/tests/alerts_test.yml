@@ -27,6 +27,31 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'trustfl_coordinator_round_number{job="coordinator"}'
+        values: '1x65'
+      - series: 'trustfl_coordinator_lease_held{job="coordinator"}'
+        values: '1x65'
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: TrustFLRoundStalled
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: coordinator
+
+  - interval: 1m
+    input_series:
+      - series: 'trustfl_coordinator_round_number{job="coordinator"}'
+        values: '1+1x65'
+      - series: 'trustfl_coordinator_lease_held{job="coordinator"}'
+        values: '1x65'
+    alert_rule_test:
+      - eval_time: 62m
+        alertname: TrustFLRoundStalled
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
       - series: 'up{job="api"}'
         values: '0 0 0'
     alert_rule_test:

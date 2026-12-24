@@ -54,6 +54,23 @@ spec:
                 secretKeyRef:
                   name: {{ required "coordinator.existingSecret is required for signing keys" .Values.coordinator.existingSecret }}
                   key: private-key
+            {{- if .Values.coordinator.signer }}
+            - name: TRUSTFL_SIGNER_BACKEND
+              value: {{ .Values.coordinator.signer.backend | default "vault" | quote }}
+            {{- if .Values.coordinator.signer.vaultAddr }}
+            - name: VAULT_ADDR
+              value: {{ .Values.coordinator.signer.vaultAddr | quote }}
+            {{- end }}
+            - name: COORDINATOR_VAULT_KEY_NAME
+              value: {{ .Values.coordinator.signer.vaultKeyName | default "trustfl-coordinator" | quote }}
+            {{- if .Values.coordinator.signer.tokenSecret }}
+            - name: VAULT_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Values.coordinator.signer.tokenSecret }}
+                  key: token
+            {{- end }}
+            {{- end }}
             - name: COORDINATOR_ENROLLMENT_ALLOWLIST
               valueFrom:
                 configMapKeyRef:
