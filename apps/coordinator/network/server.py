@@ -1643,7 +1643,7 @@ class CoordinatorState:
                         self.pending_updates.clear()
                         self._advance_round_locked(finalize=False, record=record)
                 return
-            from apps.coordinator.aggregation import aggregate_robust
+            from apps.coordinator.aggregation import aggregate_robust, evaluate_aggregate_gate
             from packages.crypto.trustfl_crypto.merkle import MerkleTree, normalize_artifact_hash
 
             parameters = aggregate_robust(
@@ -1652,6 +1652,43 @@ class CoordinatorState:
                 method=os.getenv("TRUSTFL_AGGREGATION_METHOD", "fedavg"),
                 clip_norm=float(os.getenv("TRUSTFL_CLIP_NORM", "10.0")),
             )
+            losses = [
+                float(u["metrics"]["val_loss"])
+                for u in updates
+                if isinstance(u.get("metrics"), dict) and isinstance(u["metrics"].get("val_loss"), (int, float))
+            ]
+            candidate_loss = float(sorted(losses)[len(losses) // 2]) if losses else None
+            baseline_loss = getattr(self, "_last_eval_loss", None)
+            if not evaluate_aggregate_gate(
+                baseline_loss,
+                candidate_loss,
+                max_degradation=float(os.getenv("TRUSTFL_EVAL_GATE_MAX_DEGRADATION", "0.25")),
+            ):
+                logger.warning(
+                    "Round %s rejected by eval gate (baseline_loss=%s, candidate_loss=%s)",
+                    round_id,
+                    baseline_loss,
+                    candidate_loss,
+                )
+                if self.persistence:
+                    self.persistence.fail_round(round_id)
+                with self.lock:
+                    if self.current_round == round_id:
+                        record = {
+                            "round": round_id,
+                            "num_successful_clients": len(updates),
+                            "timed_out": timed_out,
+                            "status": "FAILED",
+                            "reason": "eval_gate_rejected",
+                            "metrics": _avg_metrics([u["metrics"] for u in updates]),
+                        }
+                        # Same path as a quorum failure: the rejected aggregate is never published,
+                        # the previous global model stays, and the federation moves on.
+                        self.pending_updates.clear()
+                        self._advance_round_locked(finalize=False, record=record)
+                return
+            if candidate_loss is not None:
+                self._last_eval_loss = candidate_loss
             model_version = hash_parameters(parameters)
             update_hashes: list[str] = []
             for u in updates:
