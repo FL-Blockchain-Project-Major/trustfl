@@ -202,6 +202,7 @@ class TestDistributedClientAgent:
     def test_production_rejects_plain_http(self, monkeypatch):
         """In production environment, non-loopback plain HTTP must be rejected."""
         monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv("TRUSTFL_ALLOW_FILE_KEYS", "true")
         with pytest.raises(ValueError, match="Plain HTTP"):
             DistributedClientAgent(
                 client_id="prod-client",
@@ -212,6 +213,7 @@ class TestDistributedClientAgent:
     def test_production_accepts_loopback_http_and_https(self, monkeypatch):
         """In production environment, loopback HTTP and HTTPS are permitted."""
         monkeypatch.setenv("ENVIRONMENT", "production")
+        monkeypatch.setenv("TRUSTFL_ALLOW_FILE_KEYS", "true")
         ag_loopback = DistributedClientAgent(
             client_id="prod-client-loopback",
             coordinator_url="http://127.0.0.1:8100",

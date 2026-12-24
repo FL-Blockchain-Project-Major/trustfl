@@ -362,6 +362,7 @@ class TestPhase13ProductionAcceptance(unittest.TestCase):
                     env.update(
                         {
                             "ENVIRONMENT": "production",
+                            "TRUSTFL_ALLOW_FILE_KEYS": "true",
                             "FL_CLIENT_ID": cid,
                             "FL_KEY_STORE": "file",
                             "FL_IDENTITY_PATH": str(cdir / "private.pem"),
