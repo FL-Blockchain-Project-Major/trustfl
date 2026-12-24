@@ -1,5 +1,10 @@
 # TrustFL Audit Remediation Log
 
+## Final Code-Complete PR (`fix/final-code-complete`) (2026-12-25)
+- **Scope**: Add `build_round_commitment_bytes()` in `packages/crypto/trustfl_crypto/merkle.py`, Alembic migration `7d5e_round_coordinator_signature` adding `coordinator_signature` and `coordinator_public_key` to `rounds`, expose both on `RoundOut`, persist them in fenced `CoordinatorPersistence.finalize_round()`, and sign round commitments in `CoordinatorState._aggregate_round()` (fail-closed in production when no signer is configured).
+- **Branch**: `fix/final-code-complete` (from `main` at `c81095aa`).
+- **Verification**: `ENVIRONMENT=development .venv/bin/python -m pytest -q tests/unit/test_pr_g1_coordinator_vault_signer.py tests/unit/test_coordinator_o1_round_merkle.py tests/unit/test_wp4_merkle_persistence_and_api.py`.
+
 ## PR-G4: Manual Steps Checklist & O6 WONTFIX (2026-12-25)
 - **Scope**: Add `docs/runbooks/MANUAL_STEPS.md` consolidating every human-gated production step (env var names only, never values) and mark `O6` (binary NPZ transport) as `WONTFIX` in `docs/audit/FINDINGS.md` (JSON transport is the supported path).
 - **Branch**: `fix/pr-g4-close-partials-and-manual-steps` (from `main` at `96b84da6`).

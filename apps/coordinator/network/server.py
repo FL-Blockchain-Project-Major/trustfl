@@ -1699,6 +1699,30 @@ class CoordinatorState:
                         f"Update {u.get('update_id') or u.get('client_id')} has an invalid artifact_hash: {exc}"
                     ) from exc
             merkle_root = MerkleTree(update_hashes).root_hex
+            coord_sig: str | None = None
+            coord_pub: str | None = None
+            signer = getattr(self, "signer", None)
+            if signer is not None:
+                from packages.crypto.trustfl_crypto.merkle import build_round_commitment_bytes
+
+                fed_id = getattr(self.persistence, "federation_id", None) or os.getenv(
+                    "FEDERATION_ID", "fed-default"
+                )
+                commitment = build_round_commitment_bytes(
+                    fed_id, round_id, merkle_root, model_version
+                )
+                coord_sig = signer.sign(commitment)
+                coord_pub = signer.public_key_b64
+            elif __import__("packages.env_safety", fromlist=["is_production_like"]).is_production_like():
+                logger.error("Refusing to finalize round %s in production without signer", round_id)
+                if self.persistence:
+                    self.persistence.fail_round(round_id)
+                return
+            else:
+                logger.warning(
+                    "No coordinator signer configured in development; storing null signature for round %s",
+                    round_id,
+                )
             if self.persistence:
                 self.persistence.transition_round(round_id, {"AGGREGATING"}, "COMMITTING")
             commit_state: dict[str, Any] = {
@@ -1706,6 +1730,8 @@ class CoordinatorState:
                 "parameters": parameters,
                 "merkle_root": merkle_root,
                 "merkle_leaves": sorted(update_hashes),
+                "coordinator_signature": coord_sig,
+                "coordinator_public_key": coord_pub,
                 "model_version": model_version,
                 "update_ids": [u["update_id"] for u in updates if u.get("update_id")],
                 "artifact_saved": False,
@@ -1854,6 +1880,8 @@ class CoordinatorState:
                     round_id,
                     merkle_root=commit_state.get("merkle_root"),
                     merkle_leaves=commit_state.get("merkle_leaves"),
+                    coordinator_signature=commit_state.get("coordinator_signature"),
+                    coordinator_public_key=commit_state.get("coordinator_public_key"),
                 )
 
         with self.lock:
@@ -2546,6 +2574,7 @@ class CoordinatorServer:
             zkp_verifier=zkp_verifier,
             require_zkp=require_zkp,
         )
+        self.state.signer = self.signer
 
         # Build the HTTP server with the state injected via closure
         state = self.state

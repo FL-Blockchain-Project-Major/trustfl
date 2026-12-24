@@ -29,6 +29,8 @@ class RoundOut(BaseModel):
     global_model_artifact_id: str | None
     merkle_root: str | None = None
     merkle_leaves: list[str] | None = None
+    coordinator_signature: str | None = None
+    coordinator_public_key: str | None = None
     started_at: datetime | None
     finalized_at: datetime | None
     created_at: datetime
