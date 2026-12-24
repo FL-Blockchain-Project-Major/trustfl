@@ -1,0 +1,50 @@
+rule_files:
+  - /tmp/trustfl-rules.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'trustfl_coordinator_lease_held{job="coordinator"}'
+        values: '0 0 0'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: TrustFLLeaseLost
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: coordinator
+
+  - interval: 1m
+    input_series:
+      - series: 'trustfl_coordinator_lease_held{job="coordinator"}'
+        values: '1 1 1'
+    alert_rule_test:
+      - eval_time: 2m
+        alertname: TrustFLLeaseLost
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'up{job="api"}'
+        values: '0 0 0'
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: TrustFLTargetDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: api
+
+  - interval: 1m
+    input_series:
+      - series: 'kube_job_status_failed{job_name="trustfl-backup-1"}'
+        values: '1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TrustFLBackupFailed
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job_name: trustfl-backup-1
