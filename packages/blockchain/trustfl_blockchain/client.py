@@ -11,7 +11,11 @@ from typing import Any
 from web3 import Web3
 from web3.exceptions import ContractLogicError
 
-from packages.blockchain.trustfl_blockchain.tx_policy import TxPolicy
+from packages.blockchain.trustfl_blockchain.tx_policy import (
+    TxPolicy,
+    compute_eip1559_fees,
+    detect_reorg,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -154,11 +158,41 @@ class BlockchainClient:
                         )
                         if tx.get("gas"):
                             tx["gas"] = self.tx_policy.buffered_gas(int(tx["gas"]))
+                        latest_block = self.w3.eth.get_block("latest")
+                        base_fee = latest_block.get("baseFeePerGas") if isinstance(latest_block, dict) else getattr(latest_block, "baseFeePerGas", None)
+                        if base_fee is not None:
+                            max_fee_gwei = int(os.getenv("BLOCKCHAIN_MAX_FEE_GWEI", "100"))
+                            max_fee_cap_wei = max(1, max_fee_gwei) * 10**9
+                            priority_fee = int(self.w3.eth.max_priority_fee)
+                            priority, max_fee = compute_eip1559_fees(
+                                int(base_fee), priority_fee, max_fee_cap_wei
+                            )
+                            tx["maxPriorityFeePerGas"] = priority
+                            tx["maxFeePerGas"] = max_fee
+                            tx.pop("gasPrice", None)
+                        elif not getattr(self, "_legacy_fee_logged", False):
+                            self._legacy_fee_logged = True
+                            logger.info("Chain does not report baseFeePerGas; using legacy gas pricing")
                         signed_tx = self.account.sign_transaction(tx)
                         tx_hash = self.w3.eth.send_raw_transaction(signed_tx.raw_transaction)
                         self._next_nonce = nonce + 1
                     receipt = self.w3.eth.wait_for_transaction_receipt(tx_hash, timeout=60)
                     self._wait_for_finality(receipt)
+                    initial_hash = receipt.blockHash.hex() if hasattr(receipt.blockHash, "hex") else str(receipt.blockHash)
+                    confirmed_block = self.w3.eth.get_block(receipt.blockNumber)
+                    raw_confirmed = confirmed_block.get("hash") if isinstance(confirmed_block, dict) else getattr(confirmed_block, "hash", "")
+                    confirmed_hash = raw_confirmed.hex() if hasattr(raw_confirmed, "hex") else str(raw_confirmed)
+                    if detect_reorg(initial_hash, confirmed_hash):
+                        logger.warning(
+                            "Reorg detected for %s at block %s (%s -> %s); reconciling pending",
+                            error_context,
+                            receipt.blockNumber,
+                            initial_hash,
+                            confirmed_hash,
+                        )
+                        self.reconcile_pending()
+                        if self.w3.eth.get_transaction_receipt(tx_hash) is None:
+                            continue
 
                     if receipt.status == 1:
                         self._record_transaction(
