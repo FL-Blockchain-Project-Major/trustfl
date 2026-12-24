@@ -1,5 +1,10 @@
 # TrustFL Audit Remediation Log
 
+## PR-G2: Backup CronJob IPFS Cleanup (2026-12-24)
+- **Scope**: Remove the unmounted `/ipfs-data` tar branch from `deploy/helm/trustfl/templates/backup-cronjob.yaml` and note that external IPFS pinning/backups are managed separately.
+- **Branch**: `fix/pr-g2-backups-and-promtool` (from `main` at `ed19a0f9`).
+- **Verification**: `helm lint deploy/helm/trustfl` and `tests/unit/test_pr_d_ops_and_helm.py` + `tests/unit/test_pr_f3_helm_values.py`.
+
 ## PR-G1: Coordinator Signer Factory Wiring (S11) (2026-12-24)
 - **Scope**: Wire `build_signer_from_env()` into `CoordinatorServer.__init__` and add coordinator Vault transit sign+verify tests.
 - **Branch**: `fix/pr-g1-vault-ci-and-coordinator-signer` (from `main` at `e5dbac74`).
