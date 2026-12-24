@@ -26,9 +26,7 @@ spec:
                   if [ -d /zkp-artifacts ]; then
                     tar -czf "/backups/zkp_${TS}.tar.gz" -C /zkp-artifacts .
                   fi
-                  if [ -d /ipfs-data ]; then
-                    tar -czf "/backups/ipfs_${TS}.tar.gz" -C /ipfs-data .
-                  fi
+                  # Note: IPFS is an external dependency; pinning/backups are managed separately.
                   find /backups -type f -mtime +{{ if and .Values.backup .Values.backup.retentionDays }}{{ .Values.backup.retentionDays }}{{ else }}14{{ end }} -delete
               env:
                 - name: DATABASE_URL

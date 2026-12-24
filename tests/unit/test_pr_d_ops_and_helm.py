@@ -14,7 +14,6 @@ def test_backup_cronjob_uses_pvc_not_emptydir():
     assert "emptyDir" not in text
     assert "persistentVolumeClaim" in text
     assert "zkp" in text
-    assert "ipfs" in text
 
 
 def test_helm_deployments_have_anti_affinity_and_topology_spread():
