@@ -33,7 +33,7 @@ def test_client_agent_wires_request_signer(monkeypatch, tmp_path: Path):
     agent = DistributedClientAgent(
         client_id="client-f1",
         coordinator_url="http://localhost:8090",
-        train_fn=lambda *a, **kw: None,
+        train_fn=lambda *_a, **_kw: None,
         identity_path=str(tmp_path / "id.json"),
     )
     assert hasattr(agent, "request_signer")

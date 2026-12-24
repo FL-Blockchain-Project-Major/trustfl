@@ -37,12 +37,12 @@ from typing import Any
 from trustfl_crypto.request_auth import body_sha256_hex, build_request_signature_payload
 
 from packages.crypto.trustfl_crypto.canonical import streaming_canonical_sha256_digest
+from packages.crypto.trustfl_crypto.key_signer import build_signer_from_env
 from packages.crypto.trustfl_crypto.keys import (
     ClientIdentity,
     EnvironmentIdentityKeyStore,
     FileIdentityKeyStore,
 )
-from packages.crypto.trustfl_crypto.key_signer import build_signer_from_env
 from packages.crypto.trustfl_crypto.signer import UpdateSigner
 from packages.env_safety import get_environment
 
