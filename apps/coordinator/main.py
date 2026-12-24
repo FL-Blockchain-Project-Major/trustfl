@@ -144,8 +144,27 @@ def main() -> None:
     persistence = CoordinatorPersistence()
     persistence.ensure_federation(args.min_clients, args.num_rounds)
     if not persistence.acquire_lease():
-        logger.error("Another coordinator currently owns the federation lease")
-        sys.exit(1)
+        if os.getenv("COORDINATOR_STANDBY", "").lower() == "true":
+            import signal
+            import time
+
+            stop_waiting = False
+
+            def _handle_standby_stop(_signum, _frame):
+                nonlocal stop_waiting
+                stop_waiting = True
+
+            prev_term = signal.signal(signal.SIGTERM, _handle_standby_stop)
+            logger.info("Lease currently held; COORDINATOR_STANDBY=true, waiting to acquire lease")
+            while not stop_waiting and not persistence.acquire_lease():
+                time.sleep(1.0)
+            signal.signal(signal.SIGTERM, prev_term)
+            if stop_waiting:
+                logger.info("Received SIGTERM while in standby; exiting cleanly")
+                sys.exit(0)
+        else:
+            logger.error("Another coordinator currently owns the federation lease")
+            sys.exit(1)
 
     server = CoordinatorServer(
         host=args.host,
