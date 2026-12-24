@@ -1,4 +1,4 @@
-{{- if .Values.backup.enabled | default true }}
+{{- if and .Values.backup (hasKey .Values.backup "enabled" | ternary .Values.backup.enabled true) }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -6,7 +6,7 @@ metadata:
   labels:
     {{- include "trustfl.labels" . | nindent 4 }}
 spec:
-  schedule: {{ .Values.backup.schedule | default "0 2 * * *" | quote }}
+  schedule: {{ if and .Values.backup .Values.backup.schedule }}{{ .Values.backup.schedule | quote }}{{ else }}"0 2 * * *"{{ end }}
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
@@ -15,7 +15,7 @@ spec:
           restartPolicy: OnFailure
           containers:
             - name: backup
-              image: {{ .Values.postgres.image | default "postgres:16-alpine" }}
+              image: {{ if and .Values.postgres .Values.postgres.image }}{{ .Values.postgres.image }}{{ else }}postgres:16-alpine{{ end }}
               command:
                 - /bin/sh
                 - -c
@@ -29,7 +29,7 @@ spec:
                   if [ -d /ipfs-data ]; then
                     tar -czf "/backups/ipfs_${TS}.tar.gz" -C /ipfs-data .
                   fi
-                  find /backups -type f -mtime +{{ .Values.backup.retentionDays | default 14 }} -delete
+                  find /backups -type f -mtime +{{ if and .Values.backup .Values.backup.retentionDays }}{{ .Values.backup.retentionDays }}{{ else }}14{{ end }} -delete
               env:
                 - name: DATABASE_URL
                   valueFrom:

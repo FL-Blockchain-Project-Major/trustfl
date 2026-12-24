@@ -1,4 +1,4 @@
-{{- if .Values.backup.enabled | default true }}
+{{- if and .Values.backup (hasKey .Values.backup "enabled" | ternary .Values.backup.enabled true) }}
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
@@ -8,10 +8,10 @@ metadata:
 spec:
   accessModes:
     - ReadWriteOnce
-  {{- if .Values.backup.storageClassName }}
+  {{- if and .Values.backup .Values.backup.storageClassName }}
   storageClassName: {{ .Values.backup.storageClassName | quote }}
   {{- end }}
   resources:
     requests:
-      storage: {{ .Values.backup.storageSize | default "10Gi" }}
+      storage: {{ if and .Values.backup .Values.backup.storageSize }}{{ .Values.backup.storageSize }}{{ else }}"10Gi"{{ end }}
 {{- end }}
