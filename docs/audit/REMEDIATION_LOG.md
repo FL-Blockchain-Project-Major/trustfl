@@ -1,5 +1,10 @@
 # TrustFL Audit Remediation Log
 
+## PR-G3: Subprocess SIGKILL Chaos Test (2026-12-24)
+- **Scope**: Add `test_chaos_sigkill_subprocess_coordinator_recovery` to `tests/chaos/test_chaos_resilience.py` (spawns a real Python process, persists recovery state, sends `SIGKILL`, and verifies state recovers cleanly).
+- **Branch**: `fix/pr-g3-chaos-and-failover` (from `main` at `d216814f`).
+- **Verification**: `ENVIRONMENT=development .venv/bin/python -m pytest -q tests/chaos/test_chaos_resilience.py`.
+
 ## PR-G2: Backup CronJob IPFS Cleanup (2026-12-24)
 - **Scope**: Remove the unmounted `/ipfs-data` tar branch from `deploy/helm/trustfl/templates/backup-cronjob.yaml` and note that external IPFS pinning/backups are managed separately.
 - **Branch**: `fix/pr-g2-backups-and-promtool` (from `main` at `ed19a0f9`).
