@@ -1659,7 +1659,11 @@ class CoordinatorState:
             ]
             candidate_loss = float(sorted(losses)[len(losses) // 2]) if losses else None
             baseline_loss = getattr(self, "_last_eval_loss", None)
-            if not evaluate_aggregate_gate(baseline_loss, candidate_loss):
+            if not evaluate_aggregate_gate(
+                baseline_loss,
+                candidate_loss,
+                max_degradation=float(os.getenv("TRUSTFL_EVAL_GATE_MAX_DEGRADATION", "0.25")),
+            ):
                 logger.warning(
                     "Round %s rejected by eval gate (baseline_loss=%s, candidate_loss=%s)",
                     round_id,
@@ -1667,7 +1671,21 @@ class CoordinatorState:
                     candidate_loss,
                 )
                 if self.persistence:
-                    self.persistence.transition_round(round_id, {"AGGREGATING"}, "FAILED")
+                    self.persistence.fail_round(round_id)
+                with self.lock:
+                    if self.current_round == round_id:
+                        record = {
+                            "round": round_id,
+                            "num_successful_clients": len(updates),
+                            "timed_out": timed_out,
+                            "status": "FAILED",
+                            "reason": "eval_gate_rejected",
+                            "metrics": _avg_metrics([u["metrics"] for u in updates]),
+                        }
+                        # Same path as a quorum failure: the rejected aggregate is never published,
+                        # the previous global model stays, and the federation moves on.
+                        self.pending_updates.clear()
+                        self._advance_round_locked(finalize=False, record=record)
                 return
             if candidate_loss is not None:
                 self._last_eval_loss = candidate_loss
