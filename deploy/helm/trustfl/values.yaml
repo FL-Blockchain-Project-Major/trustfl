@@ -20,6 +20,7 @@ api:
   image:
     name: api
     digest: ""  # defaults to global.imageDigest if not set
+    pullPolicy: IfNotPresent
   resources:
     requests:
       cpu: "250m"
@@ -138,3 +139,19 @@ autoscaling:
     minReplicas: 2
     maxReplicas: 10
     targetCPUUtilizationPercentage: 70
+
+# -- Postgres settings (matches docker-compose.yml major version 15)
+postgres:
+  image: "postgres:15-alpine"
+
+# -- Backup CronJob and PVC
+backup:
+  enabled: true
+  schedule: "0 2 * * *"
+  retentionDays: 14
+  storageSize: "10Gi"
+  storageClassName: ""
+
+# -- Prometheus monitoring rules
+monitoring:
+  enabled: false
