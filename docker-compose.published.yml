@@ -79,6 +79,10 @@ services:
     image: ghcr.io/fl-blockchain-project-major/trustfl/coordinator:${TRUSTFL_VERSION:?TRUSTFL_VERSION must be set to a pinned release}
     environment:
       - ENVIRONMENT=production
+      - TRUSTFL_SIGNER_BACKEND=${TRUSTFL_SIGNER_BACKEND:-vault}
+      - VAULT_ADDR=${VAULT_ADDR:-}
+      - VAULT_TOKEN=${VAULT_TOKEN:-}
+      - COORDINATOR_VAULT_KEY_NAME=${COORDINATOR_VAULT_KEY_NAME:-trustfl-coordinator}
       - FL_FEDERATION_ID=${FL_FEDERATION_ID:-fed-default}
       - COORDINATOR_REQUIRE_SIGNATURES=true
       - COORDINATOR_REQUIRE_ZKP=true
