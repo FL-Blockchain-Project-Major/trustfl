@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -39,11 +39,11 @@ def get_service(db: Session = Depends(get_db)) -> BlockchainTxService:  # noqa: 
     dependencies=[Depends(require_permission("admin"))],
 )
 def list_transactions(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
     service: BlockchainTxService = Depends(get_service),  # noqa: B008
 ):  # noqa: B008
-    return APIResponse(data=service.list_all(skip=skip, limit=min(limit, 100)))
+    return APIResponse(data=service.list_all(skip=skip, limit=limit))
 
 
 def require_unscoped_read(
@@ -61,11 +61,11 @@ def require_unscoped_read(
     dependencies=[Depends(require_unscoped_read)],
 )
 def list_transactions_public(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
     service: BlockchainTxService = Depends(get_service),  # noqa: B008
 ):  # noqa: B008
-    return APIResponse(data=service.list_all(skip=skip, limit=min(limit, 100)))
+    return APIResponse(data=service.list_all(skip=skip, limit=limit))
 
 
 @router.post(
