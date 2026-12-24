@@ -9,8 +9,8 @@ import json
 import time
 import urllib.request
 
-from packages.crypto.trustfl_crypto.identity import ClientIdentity
-from packages.crypto.trustfl_crypto.protocol import build_request_signature_payload
+from packages.crypto.trustfl_crypto.keys import ClientIdentity
+from packages.crypto.trustfl_crypto.request_auth import build_request_signature_payload
 
 
 def _signed_get(base_url: str, path: str, identity: ClientIdentity) -> tuple[int, float]:
