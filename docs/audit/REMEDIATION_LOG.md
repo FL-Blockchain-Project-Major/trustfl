@@ -1,5 +1,10 @@
 # TrustFL Audit Remediation Log
 
+## PR-F4: Final Limitations Doc & Honesty Pass (2026-12-24)
+- **Scope**: Add `docs/LIMITATIONS.md` summarizing code status, evidence, and human-gated items (`O2`, `O4`, `S11`, multi-host/cluster drills, and remaining `PARTIAL`/`OPEN` items).
+- **Branch**: `fix/pr-f4-limitations-and-docs` (from `main` at `add373d3`).
+- **Verification**: `python3 scripts/check_doc_claims.py` and `python3 scripts/validate_supply_chain.py`.
+
 ## PR-F3: Helm Values, Backup ZKP Claim Fix & Validation (2026-12-24)
 - **Scope**: Add missing `backup`, `postgres`, `monitoring`, and `api.image.pullPolicy` blocks to `deploy/helm/trustfl/values.yaml`, pin Postgres image to `postgres:15-alpine`, and fix `backup-cronjob.yaml` ZKP PVC reference to use `coordinator.zkpArtifactsClaim` (default `<fullname>-zkp-artifacts`).
 - **Branch**: `fix/pr-f3-helm-values-and-backups` (from `main` at `a1e532a1`).
