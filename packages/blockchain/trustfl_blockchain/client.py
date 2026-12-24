@@ -9,7 +9,7 @@ from hashlib import sha256
 from typing import Any
 
 from web3 import Web3
-from web3.exceptions import ContractLogicError
+from web3.exceptions import ContractLogicError, TransactionNotFound
 
 from packages.blockchain.trustfl_blockchain.tx_policy import (
     TxPolicy,
@@ -191,7 +191,14 @@ class BlockchainClient:
                             confirmed_hash,
                         )
                         self.reconcile_pending()
-                        if self.w3.eth.get_transaction_receipt(tx_hash) is None:
+                        dropped = False
+                        try:
+                            dropped = self.w3.eth.get_transaction_receipt(tx_hash) is None
+                        except TransactionNotFound:
+                            dropped = True
+                        if dropped:
+                            with self._nonce_lock:
+                                self._next_nonce = None
                             continue
 
                     if receipt.status == 1:
