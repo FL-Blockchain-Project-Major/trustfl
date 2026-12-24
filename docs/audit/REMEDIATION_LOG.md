@@ -1,5 +1,13 @@
 # TrustFL Audit Remediation Log
 
+## Final Code-Complete PR (`fix/final-code-complete`) — Complete (2026-12-25)
+- **Sections completed**:
+  - **S11**: `build_round_commitment_bytes()` in `packages/crypto/trustfl_crypto/merkle.py`, Alembic migration `7d5e_round_coordinator_signature`, `RoundOut` fields, `finalize_round()` persistence, `CoordinatorServer` fail-fast without signer in production, `_aggregate_round()` advances failed round instead of hanging, Helm `coordinator.signer` template rendering, `verify_round.py --require-coordinator-signature`.
+  - **S12**: `backoff_delay()` full-jitter helper + `FL_REGISTRATION_DEADLINE_SECONDS` + clean `stop()` event test.
+  - **O3**: `compute_eip1559_fees()` (`BLOCKCHAIN_MAX_FEE_GWEI`) and post-finality `detect_reorg()` wired into `BlockchainClient._send_tx_with_retry()` + stub-`w3` tests + updated `TxPolicy` docstring.
+  - **S9 / S10 / O4 / O6 / O7 / O8**: `TrustFLRoundStalled` added to `deploy/monitoring/tests/alerts_test.yml`, `scripts/verify_zkp_ceremony.sh`, Helm backup PVC consistency test, `COORDINATOR_STANDBY=true` lease-wait loop (with module-level `signal`/`time` imports fixed), and `docs/LIMITATIONS.md` finalized.
+- **Branch**: `fix/final-code-complete` (from `main` at `c81095aa`).
+
 ## Final Code-Complete PR (`fix/final-code-complete`) (2026-12-25)
 - **Scope**: Add `build_round_commitment_bytes()` in `packages/crypto/trustfl_crypto/merkle.py`, Alembic migration `7d5e_round_coordinator_signature` adding `coordinator_signature` and `coordinator_public_key` to `rounds`, expose both on `RoundOut`, persist them in fenced `CoordinatorPersistence.finalize_round()`, and sign round commitments in `CoordinatorState._aggregate_round()` (fail-closed in production when no signer is configured).
 - **Branch**: `fix/final-code-complete` (from `main` at `c81095aa`).
