@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from apps.api.api.db.session import get_db
@@ -29,8 +29,8 @@ def create_federation(
 
 @router.get("/", response_model=APIResponse[list[FederationOut]])
 def list_federations(
-    skip: int = 0,
-    limit: int = 100,
+    skip: int = Query(0, ge=0),
+    limit: int = Query(50, ge=1, le=200),
     context: AuthContext = Depends(require_permission("read")),  # noqa: B008
     service: FederationService = Depends(get_service),  # noqa: B008
 ):  # noqa: B008
