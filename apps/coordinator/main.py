@@ -16,7 +16,9 @@ from __future__ import annotations
 import argparse
 import logging
 import os
+import signal
 import sys
+import time
 from pathlib import Path
 
 from packages.env_safety import get_environment
@@ -143,9 +145,6 @@ def main() -> None:
     persistence.ensure_federation(args.min_clients, args.num_rounds)
     if not persistence.acquire_lease():
         if os.getenv("COORDINATOR_STANDBY", "").lower() == "true":
-            import signal
-            import time
-
             stop_waiting = False
 
             def _handle_standby_stop(_signum, _frame):
