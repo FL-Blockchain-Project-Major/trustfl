@@ -124,3 +124,28 @@ def test_send_tx_with_retry_reorg_reconciles_without_double_send():
     assert ok is True
     assert client.reconciled == 1
     assert len(client.sent_txs) == 1
+
+
+def test_send_tx_with_retry_reorg_transaction_not_found_resets_nonce():
+    from web3.exceptions import TransactionNotFound
+
+    client = _StubClient(base_fee=10 * 10**9, priority_fee=1 * 10**9, reorg_once=True)
+    calls = {"receipt": 0}
+
+    def _get_receipt(_tx_hash):
+        calls["receipt"] += 1
+        if calls["receipt"] == 1:
+            raise TransactionNotFound("dropped after reorg")
+        return SimpleNamespace(status=1)
+
+    client.w3.eth.get_transaction_receipt = _get_receipt
+    ok = client._send_tx_with_retry(
+        _FakeContractFunc([]),
+        "test",
+        contract_name="Registry",
+        function_name="finalizeRound",
+    )
+    assert ok is True
+    assert client.reconciled == 1
+    assert len(client.sent_txs) == 2
+

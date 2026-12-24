@@ -168,6 +168,7 @@ services:
       dockerfile: apps/coordinator/Dockerfile
     environment:
       - ENVIRONMENT=development
+      - COORDINATOR_SIGNER_KEY_PATH=/tmp/trustfl_coordinator.enc
       - FL_FEDERATION_ID=${FL_FEDERATION_ID:-fed-default}
       - COORDINATOR_REQUIRE_SIGNATURES=true
       - COORDINATOR_REQUIRE_ZKP=true
