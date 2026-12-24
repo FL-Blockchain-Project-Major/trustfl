@@ -42,6 +42,7 @@ from packages.crypto.trustfl_crypto.keys import (
     EnvironmentIdentityKeyStore,
     FileIdentityKeyStore,
 )
+from packages.crypto.trustfl_crypto.key_signer import build_signer_from_env
 from packages.crypto.trustfl_crypto.signer import UpdateSigner
 from packages.env_safety import get_environment
 
@@ -187,6 +188,10 @@ class DistributedClientAgent:
                     )
                     self.identity = ClientIdentity.generate(client_id)
         self.signer = UpdateSigner(self.identity, federation_id)
+        self.request_signer = build_signer_from_env(
+            f"{target_identity_path}.enc",
+            key_name=f"trustfl-{client_id}",
+        )
         self.enrollment_token = os.getenv("COORDINATOR_ENROLLMENT_TOKEN", "")
 
         self._stop_event = threading.Event()
@@ -570,6 +575,11 @@ class DistributedClientAgent:
     def _get(self, path: str) -> dict[str, Any] | None:
         return self._request("GET", path, None)
 
+    def _sign_request(self, proof: bytes) -> str:
+        if os.getenv("TRUSTFL_SIGNER_BACKEND", "file").lower() == "vault":
+            return self.request_signer.sign(proof)
+        return base64.b64encode(self.identity.sign(proof)).decode()
+
     def _request(
         self, method: str, path: str, payload: dict[str, Any] | None
     ) -> dict[str, Any] | None:
@@ -602,7 +612,7 @@ class DistributedClientAgent:
                 "X-TrustFL-Client-ID": self.client_id,
                 "X-TrustFL-Timestamp": timestamp,
                 "X-TrustFL-Nonce": nonce,
-                "X-TrustFL-Signature": base64.b64encode(self.identity.sign(proof)).decode(),
+                "X-TrustFL-Signature": self._sign_request(proof),
                 "X-TrustFL-Protocol-Version": "2",
             }
             token = self.enrollment_token

@@ -172,10 +172,17 @@ def build_signer_from_env(
             raise RuntimeError("VAULT_ADDR and VAULT_TOKEN are required for VaultTransitSigner")
         return VaultTransitSigner(vault_addr=vault_addr, token=vault_token, key_name=key_name)
 
-    if is_production_like() and os.getenv("TRUSTFL_ALLOW_FILE_KEYS", "").lower() != "true":
-        raise RuntimeError(
-            "Refusing plain file signer backend in production "
-            "(set TRUSTFL_SIGNER_BACKEND=vault or TRUSTFL_ALLOW_FILE_KEYS=true)"
+    if is_production_like():
+        if os.getenv("TRUSTFL_ALLOW_FILE_KEYS", "").lower() != "true":
+            raise RuntimeError(
+                "Refusing plain file signer backend in production "
+                "(set TRUSTFL_SIGNER_BACKEND=vault or TRUSTFL_ALLOW_FILE_KEYS=true)"
+            )
+        import logging
+
+        logging.getLogger(__name__).warning(
+            "SECURITY WARNING: TRUSTFL_ALLOW_FILE_KEYS=true enabled in production; "
+            "using EncryptedFileSigner instead of Vault/KMS"
         )
 
     resolved_passphrase = passphrase or os.getenv("TRUSTFL_KEY_PASSPHRASE") or "trustfl-dev-passphrase"
