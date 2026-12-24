@@ -1,5 +1,12 @@
 # TrustFL Audit Remediation Log
 
+## PR-G1: Coordinator Signer Factory Wiring (S11) (2026-12-24)
+- **Scope**: Wire `build_signer_from_env()` into `CoordinatorServer.__init__` and add coordinator Vault transit sign+verify tests.
+- **Branch**: `fix/pr-g1-vault-ci-and-coordinator-signer` (from `main` at `e5dbac74`).
+- **Changes**:
+  - `apps/coordinator/network/server.py`: Instantiate `self.signer` via `build_signer_from_env()` when `TRUSTFL_SIGNER_BACKEND=vault` or `COORDINATOR_SIGNER_KEY_PATH` is set.
+  - `tests/unit/test_pr_g1_coordinator_vault_signer.py`: Production refusal test, override test, and Ed25519 Vault transit sign+verify integration test.
+
 ## PR-F4: Final Limitations Doc & Honesty Pass (2026-12-24)
 - **Scope**: Add `docs/LIMITATIONS.md` summarizing code status, evidence, and human-gated items (`O2`, `O4`, `S11`, multi-host/cluster drills, and remaining `PARTIAL`/`OPEN` items).
 - **Branch**: `fix/pr-f4-limitations-and-docs` (from `main` at `add373d3`).

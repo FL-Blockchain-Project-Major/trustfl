@@ -2521,6 +2521,18 @@ class CoordinatorServer:
         self.monitor_interval = monitor_interval_seconds
         self.blockchain_client = blockchain_client
         self.persistence = persistence
+        if (
+            os.getenv("TRUSTFL_SIGNER_BACKEND", "").lower() == "vault"
+            or os.getenv("COORDINATOR_SIGNER_KEY_PATH")
+        ):
+            from packages.crypto.trustfl_crypto.key_signer import build_signer_from_env
+
+            self.signer = build_signer_from_env(
+                os.getenv("COORDINATOR_SIGNER_KEY_PATH", "/tmp/trustfl_coordinator.enc"),
+                key_name=os.getenv("COORDINATOR_VAULT_KEY_NAME", "trustfl-coordinator"),
+            )
+        else:
+            self.signer = None
 
         self.state = CoordinatorState(
             min_clients=min_clients,
