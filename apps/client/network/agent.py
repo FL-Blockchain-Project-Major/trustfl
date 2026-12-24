@@ -42,6 +42,7 @@ from packages.crypto.trustfl_crypto.keys import (
     EnvironmentIdentityKeyStore,
     FileIdentityKeyStore,
 )
+from packages.crypto.trustfl_crypto.key_signer import build_signer_from_env
 from packages.crypto.trustfl_crypto.signer import UpdateSigner
 from packages.env_safety import get_environment
 
@@ -187,6 +188,10 @@ class DistributedClientAgent:
                     )
                     self.identity = ClientIdentity.generate(client_id)
         self.signer = UpdateSigner(self.identity, federation_id)
+        self.key_signer = build_signer_from_env(
+            f"{target_identity_path}.enc",
+            key_name=f"trustfl-{client_id}",
+        )
         self.enrollment_token = os.getenv("COORDINATOR_ENROLLMENT_TOKEN", "")
 
         self._stop_event = threading.Event()
