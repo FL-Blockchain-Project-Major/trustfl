@@ -1,5 +1,10 @@
 # TrustFL Audit Remediation Log
 
+## PR-G4: Manual Steps Checklist & O6 WONTFIX (2026-12-25)
+- **Scope**: Add `docs/runbooks/MANUAL_STEPS.md` consolidating every human-gated production step (env var names only, never values) and mark `O6` (binary NPZ transport) as `WONTFIX` in `docs/audit/FINDINGS.md` (JSON transport is the supported path).
+- **Branch**: `fix/pr-g4-close-partials-and-manual-steps` (from `main` at `96b84da6`).
+- **Verification**: `python3 scripts/check_doc_claims.py && python3 scripts/validate_supply_chain.py`.
+
 ## PR-G3: Subprocess SIGKILL Chaos Test (2026-12-24)
 - **Scope**: Add `test_chaos_sigkill_subprocess_coordinator_recovery` to `tests/chaos/test_chaos_resilience.py` (spawns a real Python process, persists recovery state, sends `SIGKILL`, and verifies state recovers cleanly).
 - **Branch**: `fix/pr-g3-chaos-and-failover` (from `main` at `d216814f`).
