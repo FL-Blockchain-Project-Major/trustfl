@@ -11,5 +11,5 @@ route:
 receivers:
   - name: default-webhook
     webhook_configs:
-      - url: "${ALERTMANAGER_WEBHOOK_URL:-http://localhost:9099/alerts}"
+      - url_file: /etc/alertmanager/secrets/webhook_url
         send_resolved: true

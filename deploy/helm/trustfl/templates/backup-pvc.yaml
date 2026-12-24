@@ -1,0 +1,17 @@
+{{- if and .Values.backup (hasKey .Values.backup "enabled" | ternary .Values.backup.enabled true) }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "trustfl.fullname" . }}-backups
+  labels:
+    {{- include "trustfl.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if and .Values.backup .Values.backup.storageClassName }}
+  storageClassName: {{ .Values.backup.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ if and .Values.backup .Values.backup.storageSize }}{{ .Values.backup.storageSize }}{{ else }}"10Gi"{{ end }}
+{{- end }}

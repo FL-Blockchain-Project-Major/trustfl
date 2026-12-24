@@ -24,4 +24,34 @@ spec:
           for: 5m
           labels:
             severity: warning
+        - alert: TrustFLRoundStalled
+          expr: changes(trustfl_coordinator_round_number[30m]) == 0 and trustfl_coordinator_lease_held == 1
+          for: 30m
+          labels:
+            severity: warning
+        - alert: TrustFLLeaseLost
+          expr: trustfl_coordinator_lease_held == 0
+          for: 1m
+          labels:
+            severity: critical
+        - alert: TrustFLOutboxBacklog
+          expr: trustfl_outbox_pending_count > 50
+          for: 10m
+          labels:
+            severity: warning
+        - alert: TrustFLTxFailures
+          expr: increase(trustfl_blockchain_tx_failures_total[15m]) > 3
+          for: 5m
+          labels:
+            severity: critical
+        - alert: TrustFLRpcDown
+          expr: increase(trustfl_blockchain_rpc_errors_total[5m]) > 5
+          for: 5m
+          labels:
+            severity: critical
+        - alert: TrustFLBackupFailed
+          expr: kube_job_status_failed{job_name=~".*-backup-.*"} > 0
+          for: 5m
+          labels:
+            severity: critical
 {{- end }}

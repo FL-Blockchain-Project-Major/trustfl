@@ -2141,6 +2141,26 @@ class _Handler(BaseHTTPRequestHandler):
         if self.path == "/health":
             self._respond_json(200, {"status": "ok"})
             return
+        if self.path == "/metrics":
+            st = self.state.get_status()
+            lines = [
+                "# HELP trustfl_coordinator_round_number Current round number",
+                "# TYPE trustfl_coordinator_round_number gauge",
+                f"trustfl_coordinator_round_number {int(st.get('round_number') or 0)}",
+                "# HELP trustfl_coordinator_lease_held Whether coordinator holds the active lease",
+                "# TYPE trustfl_coordinator_lease_held gauge",
+                f"trustfl_coordinator_lease_held {1 if not getattr(self.state, '_lease_fenced', False) else 0}",
+                "# HELP trustfl_coordinator_accepted_updates Number of accepted updates in current round",
+                "# TYPE trustfl_coordinator_accepted_updates gauge",
+                f"trustfl_coordinator_accepted_updates {int(st.get('received_updates') or 0)}",
+            ]
+            body = ("\n".join(lines) + "\n").encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
         if not self._protocol_supported():
             return
         cid = self.headers.get("X-TrustFL-Client-ID", "")
