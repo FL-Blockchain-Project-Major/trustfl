@@ -23,6 +23,7 @@ import ipaddress
 import json
 import logging
 import os
+import random
 import ssl
 import threading
 import time
@@ -47,6 +48,18 @@ from packages.crypto.trustfl_crypto.signer import UpdateSigner
 from packages.env_safety import get_environment
 
 logger = logging.getLogger(__name__)
+
+
+def backoff_delay(
+    attempt: int,
+    base: float,
+    cap: float = 30.0,
+    rng: random.Random | None = None,
+) -> float:
+    """Capped exponential backoff with full jitter in [0, min(cap, base * 2**attempt)]."""
+    upper = min(float(cap), float(base) * (2**attempt))
+    source = rng if rng is not None else random
+    return float(source.uniform(0.0, max(0.0, upper)))
 
 # After this many consecutive failed status polls, a client that has already
 # submitted at least one round will treat the coordinator as "done" and exit.
@@ -365,11 +378,23 @@ class DistributedClientAgent:
         Register then start a background thread that calls step() in a loop.
         """
         if wait_for_registration:
+            deadline_s = float(os.getenv("FL_REGISTRATION_DEADLINE_SECONDS", "300"))
+            deadline_at = time.monotonic() + max(0.0, deadline_s)
             for attempt in range(self.max_retries):
                 if self.register():
                     break
-                backoff = min(self.retry_delay * (2**attempt), 30.0)
-                time.sleep(backoff)
+                if time.monotonic() >= deadline_at:
+                    self.failed = True
+                    logger.error(
+                        "[%s] Registration deadline of %.1fs exceeded; exiting.",
+                        self.client_id,
+                        deadline_s,
+                    )
+                    self._stop_event.set()
+                    return
+                delay = backoff_delay(attempt, self.retry_delay, cap=30.0)
+                remaining = max(0.0, deadline_at - time.monotonic())
+                time.sleep(min(delay, remaining))
             else:
                 self.failed = True
                 logger.error(
@@ -638,7 +663,7 @@ class DistributedClientAgent:
                 if 400 <= exc.code < 500 and exc.code not in (408, 429):
                     break
                 if attempt < self.max_retries - 1:
-                    time.sleep(self.retry_delay * (2**attempt))
+                    time.sleep(backoff_delay(attempt, self.retry_delay, cap=30.0))
             except (
                 urllib.error.URLError,
                 TimeoutError,
@@ -654,7 +679,7 @@ class DistributedClientAgent:
                     exc,
                 )
                 if attempt < self.max_retries - 1:
-                    time.sleep(self.retry_delay * (2**attempt))
+                    time.sleep(backoff_delay(attempt, self.retry_delay, cap=30.0))
             except Exception as exc:
                 logger.debug("[%s] Request error: %s", self.client_id, exc)
                 break
