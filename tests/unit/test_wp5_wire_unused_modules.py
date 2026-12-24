@@ -26,18 +26,20 @@ def test_oidc_fail_closed_cases(monkeypatch):
     from fastapi import HTTPException
 
     from apps.api.api.security.oidc_rbac import (
-        GOOGLE_OIDC_CLIENT_ID,
-        GOOGLE_OIDC_ISSUER,
+        DEFAULT_GOOGLE_ISSUER,
         Role,
         verify_google_id_claims,
     )
 
+    # PR-B moved the client ID out of source: it now comes from OIDC_CLIENT_ID.
+    client_id = "test-client.apps.googleusercontent.com"
+    monkeypatch.setenv("OIDC_CLIENT_ID", client_id)
     monkeypatch.setenv("OIDC_ADMIN_EMAILS", "admin@example.com")
     monkeypatch.setenv("OIDC_READ_EMAILS", "reader@example.com")
     now = time.time()
     base = {
-        "iss": GOOGLE_OIDC_ISSUER,
-        "aud": GOOGLE_OIDC_CLIENT_ID,
+        "iss": DEFAULT_GOOGLE_ISSUER,
+        "aud": client_id,
         "exp": now + 300,
         "nonce": "n1",
         "email_verified": True,
@@ -66,4 +68,10 @@ def test_oidc_fail_closed_cases(monkeypatch):
     # Expired token -> 401
     with pytest.raises(HTTPException) as exc:
         verify_google_id_claims({**base, "exp": now - 10}, "n1", now=now)
+    assert exc.value.status_code == 401
+
+    # No OIDC_CLIENT_ID configured -> every token is refused (fail closed).
+    monkeypatch.delenv("OIDC_CLIENT_ID", raising=False)
+    with pytest.raises(HTTPException) as exc:
+        verify_google_id_claims(base, "n1", now=now)
     assert exc.value.status_code == 401
