@@ -57,6 +57,7 @@ class _StubClient(BlockchainClient):
                 return _FakeBytes(b"\xaa" * 32)
 
             def wait_for_transaction_receipt(inner, _tx_hash, timeout=60):
+                del timeout
                 return SimpleNamespace(
                     status=1,
                     blockNumber=5,
