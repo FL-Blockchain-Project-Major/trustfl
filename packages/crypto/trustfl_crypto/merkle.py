@@ -34,7 +34,7 @@ def build_round_commitment_bytes(
         norm_model = str(output_model_hash)
     return (
         b"trustfl-round-commitment-v1"
-        + f"|{federation_id}|{int(round_number)}|{norm_root}|{norm_model}".encode("utf-8")
+        + f"|{federation_id}|{int(round_number)}|{norm_root}|{norm_model}".encode()
     )
 
 
