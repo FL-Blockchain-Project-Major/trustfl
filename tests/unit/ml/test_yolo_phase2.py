@@ -474,6 +474,7 @@ class TestYOLOPhase2Pipeline(unittest.TestCase):
                             optimizer="SGD",
                             seed=42 + idx,
                             device="cpu",
+                            workers=0,
                         ),
                     )
 

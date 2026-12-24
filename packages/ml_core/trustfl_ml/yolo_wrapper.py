@@ -100,6 +100,11 @@ def _seed_everything(seed: int) -> None:
     torch.manual_seed(seed)
     if torch.cuda.is_available():
         torch.cuda.manual_seed_all(seed)
+    if hasattr(torch.backends, "cudnn"):
+        torch.backends.cudnn.deterministic = True
+        torch.backends.cudnn.benchmark = False
+    if hasattr(torch, "use_deterministic_algorithms"):
+        torch.use_deterministic_algorithms(True, warn_only=True)
 
 
 def _finite_float_or_none(value: Any) -> float | None:
@@ -642,6 +647,7 @@ class YOLODetector:
                 warmup_bias_lr=warmup_bias_lr,
                 device=device,
                 seed=config.seed,
+                deterministic=True,
                 workers=config.workers,
                 optimizer=config.optimizer,
                 weight_decay=config.weight_decay,
