@@ -1,5 +1,10 @@
 # TrustFL Audit Remediation Log
 
+## PR-F3: Helm Values, Backup ZKP Claim Fix & Validation (2026-12-24)
+- **Scope**: Add missing `backup`, `postgres`, `monitoring`, and `api.image.pullPolicy` blocks to `deploy/helm/trustfl/values.yaml`, pin Postgres image to `postgres:15-alpine`, and fix `backup-cronjob.yaml` ZKP PVC reference to use `coordinator.zkpArtifactsClaim` (default `<fullname>-zkp-artifacts`).
+- **Branch**: `fix/pr-f3-helm-values-and-backups` (from `main` at `a1e532a1`).
+- **Tests**: `tests/unit/test_pr_f3_helm_values.py` and `helm lint deploy/helm/trustfl`.
+
 ## PR-F2: Coordinator `/status` Scoping & Metrics Counters (2026-12-24)
 - **Scope**: Scope coordinator `/status` (minimal body for signed clients, full body for admin bearer key, 401 for unauthenticated) and add rate-limit & audit-event counters to `/metrics` (`S9`).
 - **Branch**: `fix/pr-f2-status-and-ops` (from `main` at `b88eaa01`).

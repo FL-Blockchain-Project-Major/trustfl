@@ -48,5 +48,5 @@ spec:
                 claimName: {{ include "trustfl.fullname" . }}-backups
             - name: zkp-artifacts
               persistentVolumeClaim:
-                claimName: {{ include "trustfl.fullname" . }}-zkp
+                claimName: {{ .Values.coordinator.zkpArtifactsClaim | default (printf "%s-zkp-artifacts" (include "trustfl.fullname" .)) }}
 {{- end }}
