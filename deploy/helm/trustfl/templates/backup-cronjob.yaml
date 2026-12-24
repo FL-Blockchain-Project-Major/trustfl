@@ -1,3 +1,4 @@
+{{- if .Values.backup.enabled | default true }}
 apiVersion: batch/v1
 kind: CronJob
 metadata:
@@ -5,7 +6,7 @@ metadata:
   labels:
     {{- include "trustfl.labels" . | nindent 4 }}
 spec:
-  schedule: "0 2 * * *"
+  schedule: {{ .Values.backup.schedule | default "0 2 * * *" | quote }}
   concurrencyPolicy: Forbid
   jobTemplate:
     spec:
@@ -14,11 +15,21 @@ spec:
           restartPolicy: OnFailure
           containers:
             - name: backup
-              image: postgres:16-alpine
+              image: {{ .Values.postgres.image | default "postgres:16-alpine" }}
               command:
                 - /bin/sh
                 - -c
-                - pg_dump "$DATABASE_URL" > /backups/trustfl_$(date +%Y%m%d_%H%M%S).sql
+                - |
+                  set -eu
+                  TS=$(date +%Y%m%d_%H%M%S)
+                  pg_dump "$DATABASE_URL" > "/backups/trustfl_${TS}.sql"
+                  if [ -d /zkp-artifacts ]; then
+                    tar -czf "/backups/zkp_${TS}.tar.gz" -C /zkp-artifacts .
+                  fi
+                  if [ -d /ipfs-data ]; then
+                    tar -czf "/backups/ipfs_${TS}.tar.gz" -C /ipfs-data .
+                  fi
+                  find /backups -type f -mtime +{{ .Values.backup.retentionDays | default 14 }} -delete
               env:
                 - name: DATABASE_URL
                   valueFrom:
@@ -28,6 +39,14 @@ spec:
               volumeMounts:
                 - name: backups
                   mountPath: /backups
+                - name: zkp-artifacts
+                  mountPath: /zkp-artifacts
+                  readOnly: true
           volumes:
             - name: backups
-              emptyDir: {}
+              persistentVolumeClaim:
+                claimName: {{ include "trustfl.fullname" . }}-backups
+            - name: zkp-artifacts
+              persistentVolumeClaim:
+                claimName: {{ include "trustfl.fullname" . }}-zkp
+{{- end }}

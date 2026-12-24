@@ -1,0 +1,17 @@
+{{- if .Values.backup.enabled | default true }}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "trustfl.fullname" . }}-backups
+  labels:
+    {{- include "trustfl.labels" . | nindent 4 }}
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- if .Values.backup.storageClassName }}
+  storageClassName: {{ .Values.backup.storageClassName | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.backup.storageSize | default "10Gi" }}
+{{- end }}
