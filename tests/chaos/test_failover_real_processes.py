@@ -19,11 +19,13 @@ def _require_pg_url() -> str:
     return url
 
 
-@pytest.mark.timeout(90)
-def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
-    """Spawn a coordinator process on real Postgres, SIGKILL it, and verify restart succeeds."""
-    db_url = _require_pg_url()
+def _subprocess_env(db_url: str, tmp_path: Path) -> dict[str, str]:
+    repo_root = Path(__file__).resolve().parents[2]
     env = os.environ.copy()
+    py_paths = [str(repo_root), *[str(p) for p in (repo_root / "packages").iterdir() if p.is_dir()]]
+    if env.get("PYTHONPATH"):
+        py_paths.append(env["PYTHONPATH"])
+    env["PYTHONPATH"] = os.pathsep.join(py_paths)
     env["ENVIRONMENT"] = "development"
     env["DATABASE_URL"] = db_url
     env["COORDINATOR_PORT"] = "0"
@@ -35,6 +37,14 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
     env["BLOCKCHAIN_ENABLED"] = "false"
     env["STORAGE_BACKEND"] = "local"
     env["LOCAL_STORAGE_PATH"] = str(tmp_path / "storage")
+    return env
+
+
+@pytest.mark.timeout(90)
+def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
+    """Spawn a coordinator process on real Postgres, SIGKILL it, and verify restart succeeds."""
+    db_url = _require_pg_url()
+    env = _subprocess_env(db_url, tmp_path)
 
     proc = subprocess.Popen(
         [sys.executable, "-m", "apps.coordinator.main"],
@@ -80,18 +90,7 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
 def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
     """Start leader and standby against Postgres; kill leader and verify standby remains alive."""
     db_url = _require_pg_url()
-    base_env = os.environ.copy()
-    base_env["ENVIRONMENT"] = "development"
-    base_env["DATABASE_URL"] = db_url
-    base_env["COORDINATOR_PORT"] = "0"
-    base_env["COORDINATOR_LEASE_TTL_SECONDS"] = "3"
-    base_env["COORDINATOR_SIGNER_KEY_PATH"] = str(tmp_path / "coord.enc")
-    base_env["TRUSTFL_KEY_PASSPHRASE"] = "test-passphrase"
-    base_env["COORDINATOR_REQUIRE_ZKP"] = "false"
-    base_env["COORDINATOR_REQUIRE_SIGNATURES"] = "false"
-    base_env["BLOCKCHAIN_ENABLED"] = "false"
-    base_env["STORAGE_BACKEND"] = "local"
-    base_env["LOCAL_STORAGE_PATH"] = str(tmp_path / "storage")
+    base_env = _subprocess_env(db_url, tmp_path)
 
     standby_env = dict(base_env)
     standby_env["COORDINATOR_STANDBY"] = "true"

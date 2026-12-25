@@ -12,7 +12,12 @@ import pytest
 @pytest.mark.timeout(90)
 def test_coordinator_main_starts_without_import_error(tmp_path: Path):
     """Smoke-check that `python -m apps.coordinator.main` starts cleanly with no standby flag."""
+    repo_root = Path(__file__).resolve().parents[2]
     env = os.environ.copy()
+    py_paths = [str(repo_root), *[str(p) for p in (repo_root / "packages").iterdir() if p.is_dir()]]
+    if env.get("PYTHONPATH"):
+        py_paths.append(env["PYTHONPATH"])
+    env["PYTHONPATH"] = os.pathsep.join(py_paths)
     env["ENVIRONMENT"] = "development"
     env["COORDINATOR_PORT"] = "0"
     env["COORDINATOR_SIGNER_KEY_PATH"] = str(tmp_path / "coord.enc")
