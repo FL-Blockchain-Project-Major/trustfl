@@ -163,23 +163,28 @@ def test_duplicate_submit_counted_once():
         p.ensure_federation(min_clients=2, max_rounds=1)
         p.register_client("c1", "pub-c1", {})
         p.start_round(round_number=1, model_version="v1")
-        round_id = f"{fed_id}_round1"
         p.record_update(
-            round_id=round_id,
+            update_id="upd-1",
             client_id="c1",
-            update_hash="sha256:" + "a" * 64,
-            signature="sig-1",
+            round_number=1,
             artifact_uri="file:///tmp/u1.json",
-            zkp_verified=True,
+            artifact_hash="sha256:" + "a" * 64,
+            num_examples=10,
+            metrics={"loss": 0.5},
+            nonce="nonce-1",
+            verified=True,
         )
         with pytest.raises((IntegrityError, ValueError, RuntimeError)):
             p.record_update(
-                round_id=round_id,
+                update_id="upd-2",
                 client_id="c1",
-                update_hash="sha256:" + "b" * 64,
-                signature="sig-2",
+                round_number=1,
                 artifact_uri="file:///tmp/u2.json",
-                zkp_verified=True,
+                artifact_hash="sha256:" + "b" * 64,
+                num_examples=10,
+                metrics={"loss": 0.4},
+                nonce="nonce-2",
+                verified=True,
             )
     finally:
         p.release_lease()

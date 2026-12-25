@@ -436,6 +436,29 @@ class TestYOLOPhase2Pipeline(unittest.TestCase):
             detector.set_parameters(bad_params)
 
     def test_federated_param_change_redistribution_eval_and_determinism(self) -> None:
+        if os.getenv("TRUSTFL_YOLO_ISOLATED_SUBPROCESS") != "1":
+            import subprocess
+            import sys
+
+            env = os.environ.copy()
+            env["TRUSTFL_YOLO_ISOLATED_SUBPROCESS"] = "1"
+            res = subprocess.run(
+                [
+                    sys.executable,
+                    "-m",
+                    "pytest",
+                    "-q",
+                    __file__,
+                    "-k",
+                    "test_federated_param_change_redistribution_eval_and_determinism",
+                ],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            self.assertEqual(res.returncode, 0, msg=f"{res.stdout}\n{res.stderr}")
+            return
+
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             raw_img, raw_ann = _write_synthetic_visdrone_dataset(root / "raw", num_images=8)
