@@ -148,4 +148,5 @@ def test_send_tx_with_retry_reorg_transaction_not_found_resets_nonce():
     assert ok is True
     assert client.reconciled == 1
     assert len(client.sent_txs) == 2
+    assert client.sent_txs[0]["nonce"] == client.sent_txs[1]["nonce"]
 

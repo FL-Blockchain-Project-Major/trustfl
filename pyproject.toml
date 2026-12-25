@@ -96,6 +96,7 @@ python_files = ["test_*.py", "*_test.py"]
 asyncio_mode = "auto"
 markers = [
     "integration: requires a real external service for integration acceptance",
+    "timeout: per-test timeout hint (enforced when pytest-timeout is installed)",
 ]
 
 [tool.hatch.build.targets.wheel]
