@@ -515,6 +515,8 @@ jobs:
           BLOCKCHAIN_RPC_URL=https://rpc.example.test \
           BLOCKCHAIN_CONTRACTS_DIR=/tmp/trustfl-contracts \
           ZKP_ARTIFACTS_DIR=/tmp/trustfl-zkp-artifacts \
+          VAULT_ADDR=https://vault.example.test \
+          VAULT_TOKEN=ci-vault-token \
           COORDINATOR_PRIVATE_KEY=0x1111111111111111111111111111111111111111111111111111111111111111 \
           python scripts/deploy.py validate --profile published
 
