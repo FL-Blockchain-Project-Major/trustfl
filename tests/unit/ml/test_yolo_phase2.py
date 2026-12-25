@@ -453,6 +453,7 @@ class TestYOLOPhase2Pipeline(unittest.TestCase):
             def run_once() -> tuple[str, str, dict[str, object]]:
                 # Earlier tests in the same process may change torch's thread count or RNG state;
                 # pin both so the two runs below depend only on their own seeds.
+                torch.set_default_dtype(torch.float32)
                 torch.set_num_threads(1)
                 torch.use_deterministic_algorithms(True, warn_only=True)
                 _seed_everything(42)

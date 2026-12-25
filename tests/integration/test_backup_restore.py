@@ -75,7 +75,9 @@ def test_backup_verify_and_restore_rejects_corrupted_backup(tmp_path: Path):
         text=True,
     )
     assert backup_res2.returncode == 0, f"second backup failed:\n{backup_res2.stdout}\n{backup_res2.stderr}"
-    archives2 = sorted(p for p in backup_dir.iterdir() if p.is_file())
+    archives2 = sorted(
+        p for p in backup_dir.iterdir() if p.is_file() and p.name.endswith(".dump.enc")
+    )
     archive2 = archives2[-1]
 
     with psycopg.connect(pg_url, autocommit=True) as conn:
