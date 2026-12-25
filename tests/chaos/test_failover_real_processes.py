@@ -139,7 +139,7 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
         assert client_count == 1, f"Expected 1 client for {fed_id}, got {client_count}"
         round_obj = db.query(p.Round).filter_by(federation_id=fed_id, round_number=1).first()
         assert round_obj is not None, f"Round 1 for {fed_id} not found after restart"
-        update_count = db.query(p.Update).filter_by(federation_id=fed_id, round_id=round_obj.id).count()
+        update_count = db.query(p.Update).filter_by(round_id=round_obj.id).count()
         assert update_count == 1, f"Expected 1 update for {fed_id} round 1, got {update_count}"
 
 
@@ -162,14 +162,18 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
     leader = subprocess.Popen([sys.executable, "-m", "apps.coordinator.main"], env=base_env)
     standby = subprocess.Popen([sys.executable, "-m", "apps.coordinator.main"], env=standby_env)
     try:
-        time.sleep(2.0)
+        lease_before = None
+        deadline = time.monotonic() + 10.0
+        while time.monotonic() < deadline:
+            with p._session() as db:
+                lease_before = db.query(p.CoordinatorLease).filter_by(federation_id=fed_id).first()
+                if lease_before is not None:
+                    old_holder = lease_before.holder_id
+                    token_before = int(lease_before.fencing_token)
+                    break
+            time.sleep(0.2)
+        assert lease_before is not None, f"Leader did not acquire lease for {fed_id}"
         assert standby.poll() is None, "Standby exited unexpectedly while leader held lease"
-
-        with p._session() as db:
-            lease_before = db.query(p.CoordinatorLease).filter_by(federation_id=fed_id).first()
-            assert lease_before is not None, f"Leader did not acquire lease for {fed_id}"
-            old_holder = lease_before.holder_id
-            token_before = int(lease_before.fencing_token)
 
         os.kill(leader.pid, signal.SIGKILL)
         leader.wait(timeout=5)
