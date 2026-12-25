@@ -110,7 +110,8 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
 
     # Verify the federation record in Postgres is intact after SIGKILL + restart.
     os.environ["DATABASE_URL"] = db_url
-    p = CoordinatorPersistence(federation_id=env["FL_FEDERATION_ID"])
+    os.environ["FL_FEDERATION_ID"] = env["FL_FEDERATION_ID"]
+    p = CoordinatorPersistence()
     with p._session() as db:
         fed = db.get(p.Federation, env["FL_FEDERATION_ID"])
         assert fed is not None
@@ -155,7 +156,9 @@ def test_duplicate_submit_counted_once():
     db_url = _require_pg_url()
     os.environ["DATABASE_URL"] = db_url
     fed_id = f"fed-dup-{int(time.time() * 1000)}"
-    p = CoordinatorPersistence(federation_id=fed_id, lease_ttl_seconds=10)
+    os.environ["FL_FEDERATION_ID"] = fed_id
+    os.environ["COORDINATOR_LEASE_TTL_SECONDS"] = "10"
+    p = CoordinatorPersistence()
     assert p.acquire_lease() is True
     try:
         p.ensure_federation(min_clients=2, max_rounds=1)
