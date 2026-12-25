@@ -27,8 +27,22 @@ jobs:
           --health-interval 10s
           --health-timeout 5s
           --health-retries 5
+      vault:
+        image: hashicorp/vault:1.18.3
+        env:
+          VAULT_DEV_ROOT_TOKEN_ID: ci-only-dev-root-token
+          VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
+        ports:
+          - 8200:8200
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:8200/v1/sys/health >/dev/null 2>&1"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 10
     env:
       TRUSTFL_TEST_DATABASE_URL: postgresql+psycopg://trustfl:trustfl-test-password@127.0.0.1:5432/trustfl
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_TOKEN: ci-only-dev-root-token
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -99,10 +113,48 @@ jobs:
           DATABASE_URL: ${{ env.TRUSTFL_TEST_DATABASE_URL }}
         run: alembic -c apps/api/alembic.ini upgrade head
 
+      - name: Initialize Vault transit key for signer tests
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS "${VAULT_ADDR}/v1/sys/health" >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          curl -fsS --header "X-Vault-Token: ${VAULT_TOKEN}" \
+            --request POST \
+            --data '{"type":"transit"}' \
+            "${VAULT_ADDR}/v1/sys/mounts/transit" || true
+          curl -fsS --header "X-Vault-Token: ${VAULT_TOKEN}" \
+            --request POST \
+            --data '{"type":"ed25519"}' \
+            "${VAULT_ADDR}/v1/transit/keys/trustfl-coordinator" || true
+
       - name: Test
         run: |
           set -o pipefail
-          pytest tests/ -v --tb=short --cov=apps --cov=packages --cov-fail-under=25 2>&1 | tee /tmp/pytest.log
+          pytest tests/ -v -rs --tb=short --cov=apps --cov=packages --cov-fail-under=25 2>&1 | tee /tmp/pytest.log
+
+      - name: Fail if required tests were skipped
+        run: |
+          python3 - <<'PY'
+          import re, sys
+          from pathlib import Path
+          log = Path("/tmp/pytest.log").read_text(encoding="utf-8", errors="replace")
+          patterns = ("vault", "restore", "sigkill", "failover", "standby", "duplicate_submit", "eip1559", "reorg", "signature")
+          bad = []
+          for line in log.splitlines():
+              if "SKIPPED" in line:
+                  low = line.lower()
+                  if any(p in low for p in patterns):
+                      bad.append(line)
+          if bad:
+              print("ERROR: required tests were SKIPPED:", file=sys.stderr)
+              for line in bad:
+                  print("  " + line, file=sys.stderr)
+              sys.exit(1)
+          print("Skip-guard passed: no required tests skipped.")
+          PY
 
       - name: Upload pytest failure summary
         if: failure()
@@ -336,8 +388,28 @@ jobs:
           helm template trustfl deploy/helm/trustfl \
             --namespace trustfl \
             --values deploy/helm/trustfl/ci-values.yaml \
+            --set monitoring.enabled=true \
             > /tmp/trustfl-helm.yaml
           python scripts/validate_rendered_deployment.py /tmp/trustfl-helm.yaml
+
+      - name: Validate Prometheus alert rules with promtool
+        run: |
+          python3 - <<'PY'
+          import yaml
+          from pathlib import Path
+          docs = list(yaml.safe_load_all(Path("/tmp/trustfl-helm.yaml").read_text(encoding="utf-8")))
+          for doc in docs:
+              if isinstance(doc, dict) and doc.get("kind") == "PrometheusRule":
+                  Path("/tmp/trustfl-rules.yml").write_text(yaml.safe_dump(doc["spec"], sort_keys=False), encoding="utf-8")
+                  break
+          else:
+              raise SystemExit("PrometheusRule not found in rendered Helm output")
+          PY
+          docker create --name trustfl-promtool prom/prometheus:v3.5.0
+          docker cp trustfl-promtool:/bin/promtool "$HOME/.local/bin/promtool"
+          docker rm trustfl-promtool
+          promtool check rules /tmp/trustfl-rules.yml
+          promtool test rules deploy/monitoring/tests/alerts_test.yml
 
       - name: Validate rendered manifests against Kubernetes schemas
         run: |

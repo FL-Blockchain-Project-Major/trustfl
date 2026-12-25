@@ -37,6 +37,8 @@ def test_vault_transit_sign_and_verify_ed25519():
     vault_addr = os.getenv("VAULT_ADDR")
     vault_token = os.getenv("VAULT_TOKEN")
     if not vault_addr or not vault_token:
+        if os.getenv("CI") == "true":
+            pytest.fail("CI=true requires VAULT_ADDR and VAULT_TOKEN for Vault transit test")
         pytest.skip("BLOCKED-ON-HUMAN: VAULT_ADDR/VAULT_TOKEN not configured")
     key_name = os.getenv("COORDINATOR_VAULT_KEY_NAME", "trustfl-coordinator")
     signer = VaultTransitSigner(vault_addr=vault_addr, token=vault_token, key_name=key_name)

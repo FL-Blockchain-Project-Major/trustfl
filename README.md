@@ -73,13 +73,16 @@ use per-client mTLS or identity-provider credentials.
 
 ### 2. Quick Setup
 
+For the complete ordered manual testing runbook, see [docs/runbooks/MANUAL_TESTING.md](docs/runbooks/MANUAL_TESTING.md):
+
 ```bash
 # Clone the repository
 git clone https://github.com/sayam-1705/trustfl.git
 cd trustfl
 
-# Copy example environment configuration
-cp .env.example .env
+# Generate local secrets (mode 600, nothing printed) and run preflight
+bash scripts/gen_local_secrets.sh
+bash scripts/preflight.sh
 ```
 
 ### 3. Generate a Sample Dataset (Optional)

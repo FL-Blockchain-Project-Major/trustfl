@@ -80,8 +80,8 @@ services:
     environment:
       - ENVIRONMENT=production
       - TRUSTFL_SIGNER_BACKEND=${TRUSTFL_SIGNER_BACKEND:-vault}
-      - VAULT_ADDR=${VAULT_ADDR:-}
-      - VAULT_TOKEN=${VAULT_TOKEN:-}
+      - VAULT_ADDR=${VAULT_ADDR:?VAULT_ADDR must be set}
+      - VAULT_TOKEN=${VAULT_TOKEN:?VAULT_TOKEN must be set}
       - COORDINATOR_VAULT_KEY_NAME=${COORDINATOR_VAULT_KEY_NAME:-trustfl-coordinator}
       - FL_FEDERATION_ID=${FL_FEDERATION_ID:-fed-default}
       - COORDINATOR_REQUIRE_SIGNATURES=true

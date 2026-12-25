@@ -73,3 +73,119 @@ tests:
           - exp_labels:
               severity: critical
               job_name: trustfl-backup-1
+
+  - interval: 1m
+    input_series:
+      - series: 'kube_job_status_failed{job_name="trustfl-backup-1"}'
+        values: '0 0 0 0 0 0'
+    alert_rule_test:
+      - eval_time: 6m
+        alertname: TrustFLBackupFailed
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{status="500"}'
+        values: '0+10x15'
+      - series: 'http_requests_total{status="200"}'
+        values: '0+90x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TrustFLHigh5xxRate
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{status="500"}'
+        values: '0+1x15'
+      - series: 'http_requests_total{status="200"}'
+        values: '0+99x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TrustFLHigh5xxRate
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{status="401"}'
+        values: '0+700x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TrustFLAuthFailureSpike
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+
+  - interval: 1m
+    input_series:
+      - series: 'http_requests_total{status="401"}'
+        values: '0+60x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TrustFLAuthFailureSpike
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'trustfl_outbox_pending_count{job="coordinator"}'
+        values: '60x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TrustFLOutboxBacklog
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              job: coordinator
+
+  - interval: 1m
+    input_series:
+      - series: 'trustfl_outbox_pending_count{job="coordinator"}'
+        values: '10x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TrustFLOutboxBacklog
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'trustfl_blockchain_tx_failures_total{job="coordinator"}'
+        values: '0+1x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: TrustFLTxFailures
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: coordinator
+
+  - interval: 1m
+    input_series:
+      - series: 'trustfl_blockchain_tx_failures_total{job="coordinator"}'
+        values: '0x25'
+    alert_rule_test:
+      - eval_time: 22m
+        alertname: TrustFLTxFailures
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
+      - series: 'trustfl_blockchain_rpc_errors_total{job="coordinator"}'
+        values: '0+2x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TrustFLRpcDown
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: coordinator
+
+  - interval: 1m
+    input_series:
+      - series: 'trustfl_blockchain_rpc_errors_total{job="coordinator"}'
+        values: '0x15'
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: TrustFLRpcDown
+        exp_alerts: []
