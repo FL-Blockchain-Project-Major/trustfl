@@ -93,7 +93,7 @@ hexbytes==2.0.0
     #   web3
 httpcore==1.0.9
     # via httpx
-httpx==0.28.1
+httpx==0.29.0
 httpx2==2.16.2
     # via trustfl (pyproject.toml)
 idna==3.20
