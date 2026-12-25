@@ -2,7 +2,7 @@
 set -euo pipefail
 
 API_URL="${API_URL:-http://127.0.0.1:8000}"
-COORD_URL="${COORD_URL:-http://127.0.0.1:8100}"
+COORD_URL="${COORD_URL:-http://127.0.0.1:${COORDINATOR_HOST_PORT:-8100}}"
 DASH_URL="${DASH_URL:-http://127.0.0.1:3000}"
 IPFS_GATEWAY="${IPFS_GATEWAY:-http://127.0.0.1:8081}"
 NUM_ROUNDS="${FL_NUM_ROUNDS:-3}"
@@ -11,7 +11,12 @@ FAILURES=0
 pass() { echo "PASS: $1"; }
 fail() { echo "FAIL: $1" >&2; FAILURES=$((FAILURES + 1)); }
 
-if curl -fsS "${API_URL}/health" >/dev/null; then
+auth_args=()
+if [[ -n "${API_READ_KEY:-}" ]]; then
+  auth_args=(-H "Authorization: Bearer ${API_READ_KEY}")
+fi
+
+if curl -fsS "${auth_args[@]}" "${API_URL}/health" >/dev/null; then
   pass "API /health"
 else
   fail "API /health (${API_URL}/health)"
@@ -31,7 +36,7 @@ else
 fi
 
 if [[ -n "${API_READ_KEY:-}" ]]; then
-  code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "X-API-Key: ${API_READ_KEY}" "${API_URL}/blockchain/transactions/1/retry" || echo 000)"
+  code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${API_READ_KEY}" "${API_URL}/blockchain/transactions/1/retry" || echo 000)"
   if [[ "${code}" == "403" || "${code}" == "404" ]]; then
     pass "Read key cannot access admin retry endpoint (HTTP ${code})"
   else
