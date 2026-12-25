@@ -205,6 +205,8 @@ class CoordinatorPersistence:
                 db.commit()
 
     def ensure_federation(self, min_clients: int, max_rounds: int) -> None:
+        from sqlalchemy.exc import IntegrityError
+
         with self._session() as db:
             self.assert_fencing_token(db)
             federation = db.get(self.Federation, self.federation_id)
@@ -217,7 +219,12 @@ class CoordinatorPersistence:
                     max_rounds=max_rounds,
                 )
                 db.add(federation)
-            db.commit()
+            try:
+                db.commit()
+            except IntegrityError:
+                db.rollback()
+                if db.get(self.Federation, self.federation_id) is None:
+                    raise
 
     def register_client(self, client_id: str, public_key: str, capabilities: dict) -> None:
         with self._session() as db:
