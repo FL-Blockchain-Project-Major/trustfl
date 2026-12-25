@@ -146,6 +146,8 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
 @pytest.mark.timeout(90)
 def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
     """Start leader and standby against Postgres; kill leader and verify standby takes lease, increments fencing token, and fences old leader."""
+    from sqlalchemy import create_engine, text
+
     from apps.coordinator.persistence import CoordinatorPersistence
 
     db_url = _require_pg_url()
@@ -157,7 +159,7 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
 
     os.environ["DATABASE_URL"] = db_url
     os.environ["FL_FEDERATION_ID"] = fed_id
-    p = CoordinatorPersistence()
+    engine = create_engine(db_url)
 
     leader = subprocess.Popen([sys.executable, "-m", "apps.coordinator.main"], env=base_env)
     standby = subprocess.Popen([sys.executable, "-m", "apps.coordinator.main"], env=standby_env)
@@ -165,11 +167,18 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
         lease_before = None
         deadline = time.monotonic() + 10.0
         while time.monotonic() < deadline:
-            with p._session() as db:
-                lease_before = db.query(p.CoordinatorLease).filter_by(federation_id=fed_id).first()
-                if lease_before is not None:
-                    old_holder = lease_before.holder_id
-                    token_before = int(lease_before.fencing_token)
+            with engine.connect() as conn:
+                row = conn.execute(
+                    text(
+                        "SELECT holder_id, fencing_token FROM coordinator_leases "
+                        "WHERE federation_id = :fed_id"
+                    ),
+                    {"fed_id": fed_id},
+                ).first()
+                if row is not None:
+                    lease_before = row
+                    old_holder = row[0]
+                    token_before = int(row[1])
                     break
             time.sleep(0.2)
         assert lease_before is not None, f"Leader did not acquire lease for {fed_id}"
@@ -180,12 +189,18 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
         time.sleep(int(base_env["COORDINATOR_LEASE_TTL_SECONDS"]) + 2)
         assert standby.poll() is None, "Standby failed during takeover window"
 
-        with p._session() as db:
-            lease_after = db.query(p.CoordinatorLease).filter_by(federation_id=fed_id).first()
+        with engine.connect() as conn:
+            lease_after = conn.execute(
+                text(
+                    "SELECT holder_id, fencing_token FROM coordinator_leases "
+                    "WHERE federation_id = :fed_id"
+                ),
+                {"fed_id": fed_id},
+            ).first()
             assert lease_after is not None, f"Lease missing after standby takeover for {fed_id}"
-            assert lease_after.holder_id != old_holder, "Standby did not take over the lease"
-            assert int(lease_after.fencing_token) > token_before, (
-                f"Expected fencing_token > {token_before}, got {lease_after.fencing_token}"
+            assert lease_after[0] != old_holder, "Standby did not take over the lease"
+            assert int(lease_after[1]) > token_before, (
+                f"Expected fencing_token > {token_before}, got {lease_after[1]}"
             )
 
         # Verify the old leader's stale fencing token is rejected.
