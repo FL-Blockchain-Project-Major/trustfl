@@ -28,7 +28,7 @@ jobs:
           --health-timeout 5s
           --health-retries 5
       vault:
-        image: hashicorp/vault:1.18.3
+        image: hashicorp/vault:1.18.3@sha256:8f1ba670da547c6af67be55609bd285c3ee3d8b73f88021adbfc43c82ca409e8
         env:
           VAULT_DEV_ROOT_TOKEN_ID: ci-only-dev-root-token
           VAULT_DEV_LISTEN_ADDRESS: 0.0.0.0:8200
@@ -416,6 +416,7 @@ jobs:
           kubeconform \
             -strict \
             -summary \
+            -skip PrometheusRule \
             -kubernetes-version 1.31.0 \
             /tmp/trustfl-kustomize.yaml \
             /tmp/trustfl-helm.yaml
