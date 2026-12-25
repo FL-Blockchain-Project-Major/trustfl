@@ -60,6 +60,39 @@ def test_backup_verify_and_restore_rejects_corrupted_backup(tmp_path: Path):
     )
     assert verify_ok.returncode == 0, f"verify_backup.sh failed:\n{verify_ok.stdout}\n{verify_ok.stderr}"
 
+    # Drop & recreate public schema, then restore using scripts/restore_postgres.sh
+    import psycopg
+
+    with psycopg.connect(pg_url, autocommit=True) as conn:
+        conn.execute("CREATE TABLE IF NOT EXISTS _backup_restore_probe (id INT PRIMARY KEY, val TEXT)")
+        conn.execute("INSERT INTO _backup_restore_probe (id, val) VALUES (1, 'ok') ON CONFLICT (id) DO NOTHING")
+
+    # Re-run backup so _backup_restore_probe is inside the archive, then drop it and restore.
+    backup_res2 = subprocess.run(
+        ["bash", "scripts/backup_postgres.sh"],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert backup_res2.returncode == 0, f"second backup failed:\n{backup_res2.stdout}\n{backup_res2.stderr}"
+    archives2 = sorted(p for p in backup_dir.iterdir() if p.is_file())
+    archive2 = archives2[-1]
+
+    with psycopg.connect(pg_url, autocommit=True) as conn:
+        conn.execute("DROP TABLE _backup_restore_probe")
+
+    restore_res = subprocess.run(
+        ["bash", "scripts/restore_postgres.sh", str(archive2)],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert restore_res.returncode == 0, f"restore_postgres.sh failed:\n{restore_res.stdout}\n{restore_res.stderr}"
+
+    with psycopg.connect(pg_url) as conn:
+        row = conn.execute("SELECT val FROM _backup_restore_probe WHERE id = 1").fetchone()
+        assert row == ("ok",), f"Restored row mismatch: {row}"
+
     # Flip one byte in a copy of the archive -> verification must fail.
     corrupt = tmp_path / f"corrupt-{archive.name}"
     raw = bytearray(archive.read_bytes())

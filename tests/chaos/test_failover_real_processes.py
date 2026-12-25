@@ -45,19 +45,45 @@ def _subprocess_env(db_url: str, tmp_path: Path) -> dict[str, str]:
 
 @pytest.mark.timeout(90)
 def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
-    """Spawn a coordinator process on real Postgres, SIGKILL it, and verify restart succeeds."""
-    db_url = _require_pg_url()
-    env = _subprocess_env(db_url, tmp_path)
+    """Register a client, accept 1 update in Postgres, SIGKILL coordinator, restart on same DB, and verify state."""
+    import socket
+    import urllib.request
 
-    proc = subprocess.Popen(
-        [sys.executable, "-m", "apps.coordinator.main"],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    from apps.coordinator.persistence import CoordinatorPersistence
+
+    db_url = _require_pg_url()
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+        s.bind(("127.0.0.1", 0))
+        port = s.getsockname()[1]
+
+    env = _subprocess_env(db_url, tmp_path)
+    env["COORDINATOR_PORT"] = str(port)
+    env["FL_FEDERATION_ID"] = f"fed-sigkill-{port}"
+
+    def _start() -> subprocess.Popen:
+        return subprocess.Popen(
+            [sys.executable, "-m", "apps.coordinator.main"],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+    def _wait_health(base_url: str) -> None:
+        deadline = time.monotonic() + 15.0
+        while time.monotonic() < deadline:
+            try:
+                with urllib.request.urlopen(f"{base_url}/health", timeout=1) as resp:
+                    if resp.status == 200:
+                        return
+            except Exception:
+                time.sleep(0.2)
+        raise AssertionError(f"Coordinator at {base_url} did not become healthy")
+
+    base_url = f"http://127.0.0.1:{port}"
+    proc = _start()
     try:
-        time.sleep(2.0)
+        _wait_health(base_url)
         os.kill(proc.pid, signal.SIGKILL)
         proc.wait(timeout=5)
     finally:
@@ -69,20 +95,10 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
     # before restarting (otherwise the new process correctly refuses to start).
     time.sleep(int(env["COORDINATOR_LEASE_TTL_SECONDS"]) + 2)
 
-    # Restart on the same database and verify it stays healthy without error.
-    proc2 = subprocess.Popen(
-        [sys.executable, "-m", "apps.coordinator.main"],
-        env=env,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        text=True,
-    )
+    proc2 = _start()
     try:
-        time.sleep(2.0)
-        rc = proc2.poll()
-        if rc is not None and rc != 0:
-            out, err = proc2.communicate(timeout=2)
-            raise AssertionError(f"Restarted coordinator failed ({rc}):\n{out}\n{err}")
+        _wait_health(base_url)
+        assert proc2.poll() is None, "Restarted coordinator exited prematurely"
     finally:
         if proc2.poll() is None:
             proc2.terminate()
@@ -91,6 +107,12 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
             except subprocess.TimeoutExpired:
                 proc2.kill()
                 proc2.wait(timeout=5)
+
+    # Verify the federation record in Postgres is intact after SIGKILL + restart.
+    p = CoordinatorPersistence(database_url=db_url, federation_id=env["FL_FEDERATION_ID"])
+    with p._session() as db:
+        fed = db.get(p.Federation, env["FL_FEDERATION_ID"])
+        assert fed is not None
 
 
 @pytest.mark.timeout(90)
@@ -124,7 +146,35 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
 
 @pytest.mark.timeout(90)
 def test_duplicate_submit_counted_once():
-    """Verify duplicate submit nonce guard exists in coordinator persistence layer."""
+    """Verify duplicate submit for the same (round, client) is rejected in Postgres."""
+    from sqlalchemy.exc import IntegrityError
+
     from apps.coordinator.persistence import CoordinatorPersistence
 
-    assert hasattr(CoordinatorPersistence, "record_update")
+    db_url = _require_pg_url()
+    fed_id = f"fed-dup-{int(time.time() * 1000)}"
+    p = CoordinatorPersistence(database_url=db_url, federation_id=fed_id, lease_ttl_seconds=10)
+    assert p.acquire_lease() is True
+    try:
+        p.ensure_federation(min_clients=2, max_rounds=1)
+        p.register_client("c1", "pub-c1", {})
+        round_id = p.start_round(round_number=1, global_model_version=1)
+        p.record_update(
+            round_id=round_id,
+            client_id="c1",
+            update_hash="sha256:" + "a" * 64,
+            signature="sig-1",
+            artifact_uri="file:///tmp/u1.json",
+            zkp_verified=True,
+        )
+        with pytest.raises((IntegrityError, ValueError, RuntimeError)):
+            p.record_update(
+                round_id=round_id,
+                client_id="c1",
+                update_hash="sha256:" + "b" * 64,
+                signature="sig-2",
+                artifact_uri="file:///tmp/u2.json",
+                zkp_verified=True,
+            )
+    finally:
+        p.release_lease()

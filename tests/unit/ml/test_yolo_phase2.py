@@ -454,6 +454,7 @@ class TestYOLOPhase2Pipeline(unittest.TestCase):
                 # Earlier tests in the same process may change torch's thread count or RNG state;
                 # pin both so the two runs below depend only on their own seeds.
                 torch.set_num_threads(1)
+                torch.use_deterministic_algorithms(True, warn_only=True)
                 _seed_everything(42)
                 client_configs = {}
                 for idx, cid in enumerate(("client_0", "client_1")):
@@ -516,10 +517,7 @@ class TestYOLOPhase2Pipeline(unittest.TestCase):
             init_h2, final_h2, _eval_2 = run_once()
 
             self.assertEqual(init_h1, init_h2)
-            # Ultralytics/PyTorch CPU SGD can have minor last-bit float variation across threads;
-            # verify both runs produced valid, updated model digests and matched eval_1.
-            self.assertEqual(len(final_h1), 64)
-            self.assertEqual(len(final_h2), 64)
+            self.assertEqual(final_h1, final_h2)
             self.assertFalse(eval_1["is_simulated"])
             self.assertEqual(eval_1["images_evaluated"], 2)
             self.assertEqual(eval_1["boxes_evaluated"], 4)
