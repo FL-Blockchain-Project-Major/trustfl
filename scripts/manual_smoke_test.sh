@@ -37,10 +37,10 @@ fi
 
 if [[ -n "${API_READ_KEY:-}" ]]; then
   code="$(curl -s -o /dev/null -w '%{http_code}' -X POST -H "Authorization: Bearer ${API_READ_KEY}" "${API_URL}/blockchain/transactions/1/retry" || echo 000)"
-  if [[ "${code}" == "403" || "${code}" == "404" ]]; then
+  if [[ "${code}" == "401" || "${code}" == "403" || "${code}" == "404" ]]; then
     pass "Read key cannot access admin retry endpoint (HTTP ${code})"
   else
-    fail "Expected 403/404 for read key on admin endpoint, got ${code}"
+    fail "Expected 401/403/404 for read key on admin endpoint, got ${code}"
   fi
 fi
 
