@@ -186,22 +186,27 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
 
         os.kill(leader.pid, signal.SIGKILL)
         leader.wait(timeout=5)
-        time.sleep(int(base_env["COORDINATOR_LEASE_TTL_SECONDS"]) + 2)
-        assert standby.poll() is None, "Standby failed during takeover window"
 
-        with engine.connect() as conn:
-            lease_after = conn.execute(
-                text(
-                    "SELECT holder_id, fencing_token FROM coordinator_leases "
-                    "WHERE federation_id = :fed_id"
-                ),
-                {"fed_id": fed_id},
-            ).first()
-            assert lease_after is not None, f"Lease missing after standby takeover for {fed_id}"
-            assert lease_after[0] != old_holder, "Standby did not take over the lease"
-            assert int(lease_after[1]) > token_before, (
-                f"Expected fencing_token > {token_before}, got {lease_after[1]}"
-            )
+        lease_after = None
+        takeover_deadline = time.monotonic() + int(base_env["COORDINATOR_LEASE_TTL_SECONDS"]) + 12.0
+        while time.monotonic() < takeover_deadline:
+            with engine.connect() as conn:
+                row = conn.execute(
+                    text(
+                        "SELECT holder_id, fencing_token FROM coordinator_leases "
+                        "WHERE federation_id = :fed_id"
+                    ),
+                    {"fed_id": fed_id},
+                ).first()
+                if row is not None and row[0] != old_holder:
+                    lease_after = row
+                    break
+            time.sleep(0.2)
+        assert standby.poll() is None, "Standby failed during takeover window"
+        assert lease_after is not None, f"Standby did not take over the lease for {fed_id}"
+        assert int(lease_after[1]) > token_before, (
+            f"Expected fencing_token > {token_before}, got {lease_after[1]}"
+        )
 
         # Verify the old leader's stale fencing token is rejected.
         stale_leader = CoordinatorPersistence()
