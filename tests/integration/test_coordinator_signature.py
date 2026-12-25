@@ -4,6 +4,7 @@ import os
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -12,6 +13,11 @@ import pytest
 @pytest.mark.timeout(90)
 def test_coordinator_main_starts_without_import_error(tmp_path: Path):
     """Smoke-check that `python -m apps.coordinator.main` starts cleanly with no standby flag."""
+    db_url = os.getenv("TRUSTFL_TEST_DATABASE_URL")
+    if not db_url:
+        if os.getenv("CI") == "true":
+            pytest.fail("CI=true requires TRUSTFL_TEST_DATABASE_URL for the coordinator start test")
+        pytest.skip("TRUSTFL_TEST_DATABASE_URL not configured locally")
     repo_root = Path(__file__).resolve().parents[2]
     env = os.environ.copy()
     py_paths = [str(repo_root), *[str(p) for p in (repo_root / "packages").iterdir() if p.is_dir()]]
@@ -19,6 +25,9 @@ def test_coordinator_main_starts_without_import_error(tmp_path: Path):
         py_paths.append(env["PYTHONPATH"])
     env["PYTHONPATH"] = os.pathsep.join(py_paths)
     env["ENVIRONMENT"] = "development"
+    env["DATABASE_URL"] = db_url  # migrated Postgres; the default SQLite file has no tables
+    env["FL_FEDERATION_ID"] = f"fed-{uuid.uuid4().hex[:8]}"
+    env["COORDINATOR_LEASE_TTL_SECONDS"] = "3"
     env["COORDINATOR_PORT"] = "0"
     env["COORDINATOR_SIGNER_KEY_PATH"] = str(tmp_path / "coord.enc")
     env["TRUSTFL_KEY_PASSPHRASE"] = "test-passphrase"

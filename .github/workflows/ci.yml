@@ -130,6 +130,10 @@ jobs:
             --data '{"type":"ed25519"}' \
             "${VAULT_ADDR}/v1/transit/keys/trustfl-coordinator" || true
 
+      - name: Diagnostic - YOLO determinism test in isolation
+        continue-on-error: true
+        run: pytest tests/unit/ml/test_yolo_phase2.py -k determinism -q --no-cov -p no:cacheprovider
+
       - name: Test
         run: |
           set -o pipefail

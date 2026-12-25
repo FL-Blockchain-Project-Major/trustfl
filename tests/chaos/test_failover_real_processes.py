@@ -5,6 +5,7 @@ import signal
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 
 import pytest
@@ -28,6 +29,8 @@ def _subprocess_env(db_url: str, tmp_path: Path) -> dict[str, str]:
     env["PYTHONPATH"] = os.pathsep.join(py_paths)
     env["ENVIRONMENT"] = "development"
     env["DATABASE_URL"] = db_url
+    # Each test gets its own federation so a lease left by a killed process cannot block another test.
+    env["FL_FEDERATION_ID"] = f"fed-{uuid.uuid4().hex[:8]}"
     env["COORDINATOR_PORT"] = "0"
     env["COORDINATOR_LEASE_TTL_SECONDS"] = "3"
     env["COORDINATOR_SIGNER_KEY_PATH"] = str(tmp_path / "coord.enc")
@@ -61,6 +64,10 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
         if proc.poll() is None:
             proc.kill()
             proc.wait(timeout=5)
+
+    # A killed coordinator cannot release its lease, so wait for the TTL to run out
+    # before restarting (otherwise the new process correctly refuses to start).
+    time.sleep(int(env["COORDINATOR_LEASE_TTL_SECONDS"]) + 2)
 
     # Restart on the same database and verify it stays healthy without error.
     proc2 = subprocess.Popen(
