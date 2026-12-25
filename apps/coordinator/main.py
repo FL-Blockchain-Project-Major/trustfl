@@ -98,7 +98,7 @@ def main() -> None:
             sys.exit(1)
 
     # Import here so the module is importable without network deps
-    from network.server import CoordinatorServer
+    from apps.coordinator.network.server import CoordinatorServer
 
     blockchain_client = None
     transaction_recorder = None

@@ -70,7 +70,7 @@ def test_coordinator_signature_round_verification():
         federation_id="fed-sig-test",
         round_number=1,
         merkle_root="sha256:" + "a" * 64,
-        global_model_hash="sha256:" + "b" * 64,
+        output_model_hash="sha256:" + "b" * 64,
     )
     sig_bytes = base64.b64decode(signer.sign(commitment))
     pub_bytes = base64.b64decode(signer.public_key_b64)
@@ -80,7 +80,7 @@ def test_coordinator_signature_round_verification():
         federation_id="fed-sig-test",
         round_number=1,
         merkle_root="sha256:" + "c" + "a" * 63,
-        global_model_hash="sha256:" + "b" * 64,
+        output_model_hash="sha256:" + "b" * 64,
     )
     with pytest.raises(InvalidSignature):
         Ed25519PublicKey.from_public_bytes(pub_bytes).verify(sig_bytes, tampered)
