@@ -56,9 +56,10 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
 
+    fed_id = f"fed-sigkill-{port}"
     env = _subprocess_env(db_url, tmp_path)
     env["COORDINATOR_PORT"] = str(port)
-    env["FL_FEDERATION_ID"] = f"fed-sigkill-{port}"
+    env["FL_FEDERATION_ID"] = fed_id
 
     def _start() -> subprocess.Popen:
         return subprocess.Popen(
@@ -84,6 +85,25 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
     proc = _start()
     try:
         _wait_health(base_url)
+
+        os.environ["DATABASE_URL"] = db_url
+        os.environ["FL_FEDERATION_ID"] = fed_id
+        p = CoordinatorPersistence()
+        p.ensure_federation(min_clients=2, max_rounds=1)
+        p.register_client("c1", "pub-c1", {})
+        p.start_round(round_number=1, model_version="v1")
+        p.record_update(
+            update_id="upd-sigkill-1",
+            client_id="c1",
+            round_number=1,
+            artifact_uri="file:///tmp/u1.json",
+            artifact_hash="sha256:" + "a" * 64,
+            num_examples=10,
+            metrics={"loss": 0.5},
+            nonce="nonce-sigkill-1",
+            verified=True,
+        )
+
         os.kill(proc.pid, signal.SIGKILL)
         proc.wait(timeout=5)
     finally:
@@ -108,41 +128,77 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
                 proc2.kill()
                 proc2.wait(timeout=5)
 
-    # Verify the federation record in Postgres is intact after SIGKILL + restart.
+    # Verify the federation, client, round, and single update record in Postgres are intact after SIGKILL + restart.
     os.environ["DATABASE_URL"] = db_url
+    os.environ["FL_FEDERATION_ID"] = fed_id
     p = CoordinatorPersistence()
     with p._session() as db:
-        fed = db.query(p.Federation).first()
-        assert fed is not None
+        fed = db.query(p.Federation).filter_by(id=fed_id).first()
+        assert fed is not None, f"Federation {fed_id} not found after restart"
+        client_count = db.query(p.Client).filter_by(federation_id=fed_id).count()
+        assert client_count == 1, f"Expected 1 client for {fed_id}, got {client_count}"
+        round_obj = db.query(p.Round).filter_by(federation_id=fed_id, round_number=1).first()
+        assert round_obj is not None, f"Round 1 for {fed_id} not found after restart"
+        update_count = db.query(p.Update).filter_by(federation_id=fed_id, round_id=round_obj.id).count()
+        assert update_count == 1, f"Expected 1 update for {fed_id} round 1, got {update_count}"
 
 
 @pytest.mark.timeout(90)
 def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
-    """Start leader and standby against Postgres; kill leader and verify standby remains alive."""
+    """Start leader and standby against Postgres; kill leader and verify standby takes lease, increments fencing token, and fences old leader."""
+    from apps.coordinator.persistence import CoordinatorPersistence
+
     db_url = _require_pg_url()
     base_env = _subprocess_env(db_url, tmp_path)
+    fed_id = base_env["FL_FEDERATION_ID"]
 
     standby_env = dict(base_env)
     standby_env["COORDINATOR_STANDBY"] = "true"
+
+    os.environ["DATABASE_URL"] = db_url
+    os.environ["FL_FEDERATION_ID"] = fed_id
+    p = CoordinatorPersistence()
 
     leader = subprocess.Popen([sys.executable, "-m", "apps.coordinator.main"], env=base_env)
     standby = subprocess.Popen([sys.executable, "-m", "apps.coordinator.main"], env=standby_env)
     try:
         time.sleep(2.0)
         assert standby.poll() is None, "Standby exited unexpectedly while leader held lease"
+
+        with p._session() as db:
+            lease_before = db.query(p.CoordinatorLease).filter_by(federation_id=fed_id).first()
+            assert lease_before is not None, f"Leader did not acquire lease for {fed_id}"
+            old_holder = lease_before.holder_id
+            token_before = int(lease_before.fencing_token)
+
         os.kill(leader.pid, signal.SIGKILL)
         leader.wait(timeout=5)
-        time.sleep(5.0)
+        time.sleep(int(base_env["COORDINATOR_LEASE_TTL_SECONDS"]) + 2)
         assert standby.poll() is None, "Standby failed during takeover window"
+
+        with p._session() as db:
+            lease_after = db.query(p.CoordinatorLease).filter_by(federation_id=fed_id).first()
+            assert lease_after is not None, f"Lease missing after standby takeover for {fed_id}"
+            assert lease_after.holder_id != old_holder, "Standby did not take over the lease"
+            assert int(lease_after.fencing_token) > token_before, (
+                f"Expected fencing_token > {token_before}, got {lease_after.fencing_token}"
+            )
+
+        # Verify the old leader's stale fencing token is rejected.
+        stale_leader = CoordinatorPersistence()
+        stale_leader.fencing_token = token_before
+        with pytest.raises(RuntimeError, match="Stale coordinator fencing token"):
+            with stale_leader._session() as db:
+                stale_leader.assert_fencing_token(db)
     finally:
-        for p in (leader, standby):
-            if p.poll() is None:
-                p.terminate()
+        for proc in (leader, standby):
+            if proc.poll() is None:
+                proc.terminate()
                 try:
-                    p.wait(timeout=5)
+                    proc.wait(timeout=5)
                 except subprocess.TimeoutExpired:
-                    p.kill()
-                    p.wait(timeout=5)
+                    proc.kill()
+                    proc.wait(timeout=5)
 
 
 @pytest.mark.timeout(90)
