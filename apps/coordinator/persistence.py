@@ -177,11 +177,21 @@ class CoordinatorPersistence:
         except IntegrityError:
             return False
 
-    def assert_fencing_token(self, db) -> None:
-        """Verify that this coordinator still holds the active fencing token."""
+    def assert_fencing_token(self, db, *, bootstrap: bool = False) -> None:
+        """Verify that this coordinator still holds the active fencing token.
+
+        Every mutation must be fenced, so a persistence object that never acquired the lease
+        is refused. The single exception is ``ensure_federation`` (``bootstrap=True``): the
+        lease row has a foreign key to the federation, so the federation has to exist before
+        the lease can be acquired.
+        """
         expected = getattr(self, "fencing_token", None)
         if expected is None:
-            return
+            if bootstrap:
+                return
+            raise RuntimeError(
+                "Missing coordinator fencing token; lease must be acquired before mutating state"
+            )
         row = (
             db.query(self.CoordinatorLease)
             .filter(self.CoordinatorLease.federation_id == self.federation_id)
@@ -208,7 +218,7 @@ class CoordinatorPersistence:
         from sqlalchemy.exc import IntegrityError
 
         with self._session() as db:
-            self.assert_fencing_token(db)
+            self.assert_fencing_token(db, bootstrap=True)
             federation = db.get(self.Federation, self.federation_id)
             if federation is None:
                 federation = self.Federation(

@@ -22,6 +22,7 @@ from apps.coordinator.network import server
 from apps.coordinator.network.server import CoordinatorServer, CoordinatorState
 from apps.coordinator.persistence import CoordinatorPersistence
 from packages.blockchain.trustfl_blockchain.client import BlockchainClient
+from tests.persistence_helpers import acquire_test_lease
 from tests.request_auth_helpers import signed_headers
 
 
@@ -238,6 +239,7 @@ def test_outbox_defers_verification_until_submission_is_submitted():
     persistence = CoordinatorPersistence()
     uid = f"u_{uuid.uuid4().hex[:8]}"
     persistence.ensure_federation(1, 3)
+    acquire_test_lease(persistence)
     persistence.register_client("c1", "pk1", {})
     persistence.start_round(1, "initial")
     persistence.record_update(
@@ -286,6 +288,7 @@ def test_restore_state_reclaims_stale_processing_outbox_events():
     """Coordinator restart must reset in-flight PROCESSING outbox rows to RETRY."""
     persistence = CoordinatorPersistence()
     persistence.ensure_federation(1, 1)
+    acquire_test_lease(persistence)
     key = f"round:1:commit:{uuid.uuid4().hex[:6]}"
     persistence.enqueue_blockchain_event("ROUND_COMMIT", key, {"round_id": 1}, status="PROCESSING")
 
@@ -308,6 +311,7 @@ def test_transient_storage_failure_returns_false_and_allows_retry(monkeypatch):
     monkeypatch.setattr(server, "CHAIN_CALL_MAX_RETRIES", 2)
     persistence = CoordinatorPersistence()
     persistence.ensure_federation(1, 1)
+    acquire_test_lease(persistence)
     storage = _FlakyStorage(fail_times=1)
     chain = _StrictContractChain()
     ident = ClientIdentity.generate("client_001")
@@ -369,6 +373,7 @@ def test_transient_chain_submit_failure_rolls_back_unsubmitted_db_row(monkeypatc
     monkeypatch.setattr(server, "CHAIN_CALL_MAX_RETRIES", 1)
     persistence = CoordinatorPersistence()
     persistence.ensure_federation(1, 1)
+    acquire_test_lease(persistence)
     storage = _FlakyStorage(fail_times=0)
     chain = _StrictContractChain()
     chain.fail_next_submit_update = 1
@@ -537,6 +542,7 @@ def test_interrupted_committing_round_recovers_all_three_rounds(monkeypatch):
 
     persistence = CoordinatorPersistence()
     persistence.ensure_federation(3, 3)
+    acquire_test_lease(persistence)
     storage = _FlakyStorage(fail_times=0)
     chain = _StrictContractChain()
 
@@ -632,6 +638,7 @@ def test_http_server_completes_three_rounds_with_three_clients_via_deferred_aggr
     monkeypatch.setenv("COORDINATOR_ENROLLMENT_TOKEN", "")
     persistence = CoordinatorPersistence()
     persistence.ensure_federation(3, 3)
+    acquire_test_lease(persistence)
     storage = _FlakyStorage()
     chain = _StrictContractChain()
 

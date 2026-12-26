@@ -26,6 +26,7 @@ from apps.coordinator.network.request_auth import body_sha256_hex, build_request
 from apps.coordinator.network.server import CoordinatorState
 from apps.coordinator.persistence import CoordinatorPersistence
 from packages.crypto.trustfl_crypto.keys import ClientIdentity
+from tests.persistence_helpers import acquire_test_lease
 
 pytestmark = pytest.mark.integration
 
@@ -79,6 +80,7 @@ def postgres_authorization_fixture(monkeypatch):
     monkeypatch.setenv("FL_FEDERATION_ID", federation_id)
     persistence = CoordinatorPersistence()
     persistence.SessionLocal = session_factory
+    acquire_test_lease(persistence)
     state = CoordinatorState(
         min_clients=1,
         num_rounds=2,

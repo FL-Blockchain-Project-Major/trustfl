@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import base64
+import json
 import os
 import signal
 import subprocess
@@ -68,11 +70,12 @@ def _subprocess_env(db_url: str, tmp_path: Path) -> dict[str, str]:
 @pytest.mark.timeout(90)
 def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Register a client and submit 1 update via HTTP to a live coordinator, SIGKILL it, restart on same DB, and verify /status recovers."""
-    import json
     import socket
     import urllib.request
 
     from trustfl_crypto.keys import ClientIdentity
+
+    from tests.request_auth_helpers import signed_headers
 
 
     db_url = _require_pg_url()
@@ -89,8 +92,11 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path, monkeypatch: py
     env["COORDINATOR_PORT"] = str(port)
     env["FL_FEDERATION_ID"] = fed_id
     env["API_ADMIN_KEY"] = admin_key
-    env["COORDINATOR_INSECURE_DEV_AUTH"] = "true"
-    env["COORDINATOR_ENROLLMENT_TOKEN"] = ""
+    # Real authentication: signed v2 requests and an operator-provisioned enrollment allowlist,
+    # not the legacy shared-token switch (COORDINATOR_INSECURE_DEV_AUTH).
+    env["COORDINATOR_ENROLLMENT_ALLOWLIST"] = json.dumps(
+        {client_id: client_identity.public_key_b64}
+    )
     # A single client must be enough to activate round 1, otherwise /submit is rejected as "round not active".
     env["FL_MIN_CLIENTS"] = "1"
 
@@ -114,18 +120,13 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path, monkeypatch: py
                 time.sleep(0.2)
         raise AssertionError(f"Coordinator at {base_url} did not become healthy")
 
-    def _post_json(url: str, payload: dict, client_id: str) -> dict:
-        from apps.coordinator.network.server import REQUEST_AUTH_PROTOCOL_VERSION
-
+    def _post_json(base_url: str, path: str, payload: dict) -> dict:
+        # Sign the exact bytes that are sent (protocol v2 binds the request body).
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
-            url,
+            f"{base_url}{path}",
             data=data,
-            headers={
-                "Content-Type": "application/json",
-                "X-TrustFL-Client-ID": client_id,
-                "X-TrustFL-Protocol-Version": REQUEST_AUTH_PROTOCOL_VERSION,
-            },
+            headers=signed_headers(client_identity, "POST", path, data),
             method="POST",
         )
         with urllib.request.urlopen(req, timeout=5) as resp:
@@ -147,15 +148,34 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path, monkeypatch: py
     try:
         _wait_health(base_url)
 
+        registration_nonce = uuid.uuid4().hex
+        registration_proof = b"|".join(
+            (
+                b"trustfl-registration-v1",
+                client_id.encode(),
+                client_identity.public_key_b64.encode(),
+                registration_nonce.encode(),
+            )
+        )
         reg_resp = _post_json(
-            f"{base_url}/register",
-            {"client_id": client_id, "capabilities": {"pubkey": client_identity.public_key_b64}},
-            client_id=client_id,
+            base_url,
+            "/register",
+            {
+                "client_id": client_id,
+                "capabilities": {
+                    "public_key": client_identity.public_key_b64,
+                    "registration_nonce": registration_nonce,
+                    "registration_signature": base64.b64encode(
+                        client_identity.sign(registration_proof)
+                    ).decode(),
+                },
+            },
         )
         assert reg_resp.get("accepted") is True, f"Register failed: {reg_resp}"
 
         submit_resp = _post_json(
-            f"{base_url}/submit",
+            base_url,
+            "/submit",
             {
                 "client_id": client_id,
                 "round_id": 1,
@@ -164,7 +184,6 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path, monkeypatch: py
                 "metrics": {"loss": 0.5},
                 "metadata": {"nonce": "nonce-sigkill-1"},
             },
-            client_id=client_id,
         )
         assert submit_resp.get("accepted") is True, f"Submit failed: {submit_resp}"
 

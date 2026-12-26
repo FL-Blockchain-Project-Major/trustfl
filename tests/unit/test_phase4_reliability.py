@@ -7,6 +7,7 @@ import pytest
 from apps.api.api.db.models import Base, Federation
 from apps.api.api.db.session import SessionLocal, engine
 from apps.coordinator.persistence import CoordinatorPersistence
+from tests.persistence_helpers import acquire_test_lease
 
 
 @pytest.fixture(autouse=True)
@@ -33,6 +34,7 @@ def test_round_transitions_are_atomic_and_validated():
         )
         db.commit()
 
+    acquire_test_lease(persistence)
     persistence.start_round(round_num, "initial")
     assert persistence.transition_round(round_num, {"COLLECTING"}, "VALIDATING")
     assert persistence.transition_round(round_num, {"VALIDATING"}, "AGGREGATING")
@@ -41,6 +43,7 @@ def test_round_transitions_are_atomic_and_validated():
 
 def test_blockchain_outbox_is_idempotent_and_retries_are_bounded():
     persistence = CoordinatorPersistence()
+    acquire_test_lease(persistence)
     event_key = f"phase4:{uuid.uuid4().hex}"
     persistence.enqueue_blockchain_event(
         "ROUND_COMMIT",

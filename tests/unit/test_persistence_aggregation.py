@@ -7,6 +7,7 @@ import pytest
 from apps.api.api.db.models import Base, Round, Update, UpdateStatus
 from apps.api.api.db.session import SessionLocal, engine
 from apps.coordinator.persistence import CoordinatorPersistence
+from tests.persistence_helpers import acquire_test_lease
 
 
 @pytest.fixture(autouse=True)
@@ -22,6 +23,7 @@ def setup_db():
 
 def test_coordinator_persistence_record_aggregation():
     persistence = CoordinatorPersistence()
+    acquire_test_lease(persistence)
     # Use a unique update_id per test run to avoid cross-test collisions.
     update_id = f"test_update_agg_{uuid.uuid4().hex[:8]}"
     round_id = f"{persistence.federation_id}_round1"

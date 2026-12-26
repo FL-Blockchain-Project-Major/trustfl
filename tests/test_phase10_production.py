@@ -21,6 +21,8 @@ from unittest.mock import patch
 
 import pytest
 
+from tests.persistence_helpers import acquire_test_lease
+
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
@@ -612,6 +614,7 @@ class TestRoundLifecycleConsistency:
         persistence = CoordinatorPersistence()
         # Ensure parent Federation record exists before creating child Round rows
         persistence.ensure_federation(min_clients=2, max_rounds=10)
+        acquire_test_lease(persistence)
         round_num = 99
         round_id = f"{persistence.federation_id}_round{round_num}"
 
@@ -642,6 +645,7 @@ class TestRoundLifecycleConsistency:
         persistence = CoordinatorPersistence()
         # Ensure parent Federation record exists before creating child Round rows
         persistence.ensure_federation(min_clients=2, max_rounds=10)
+        acquire_test_lease(persistence)
         round_num = 98
         round_id = f"{persistence.federation_id}_round{round_num}"
 
@@ -671,6 +675,7 @@ class TestRoundLifecycleConsistency:
         persistence = CoordinatorPersistence()
         # Ensure parent Federation record exists before creating child Round rows
         persistence.ensure_federation(min_clients=2, max_rounds=10)
+        acquire_test_lease(persistence)
         round_num = 97
         round_id = f"{persistence.federation_id}_round{round_num}"
 
@@ -701,6 +706,7 @@ class TestRoundLifecycleConsistency:
         persistence.federation_id = "test-fed-restore"
         # Ensure parent Federation record exists for the new federation_id
         persistence.ensure_federation(min_clients=2, max_rounds=10)
+        acquire_test_lease(persistence)
 
         with SessionLocal() as db:
             r1 = Round(
