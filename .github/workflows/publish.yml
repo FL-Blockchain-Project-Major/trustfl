@@ -281,7 +281,7 @@ jobs:
           ignore-unfixed: true
           severity: "HIGH,CRITICAL"
       - name: Install Cosign
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab
       - name: Sign and verify image digest
         env:
           IMAGE: ghcr.io/fl-blockchain-project-major/trustfl/${{ matrix.service }}@${{ steps.build.outputs.digest }}
