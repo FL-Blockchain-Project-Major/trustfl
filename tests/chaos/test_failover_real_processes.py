@@ -50,9 +50,14 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
     import socket
     import urllib.request
 
+    from trustfl_crypto.keys import ClientIdentity
+
     from apps.coordinator.persistence import CoordinatorPersistence
 
     db_url = _require_pg_url()
+    # The coordinator validates the key, so the client needs a real Ed25519 identity.
+    client_id = f"c-sigkill-{uuid.uuid4().hex[:8]}"
+    client_identity = ClientIdentity.generate(client_id)
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         port = s.getsockname()[1]
@@ -63,8 +68,10 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
     env["COORDINATOR_PORT"] = str(port)
     env["FL_FEDERATION_ID"] = fed_id
     env["API_ADMIN_KEY"] = admin_key
-    env["COORDINATOR_INSECURE_DEV"] = "true"
+    env["COORDINATOR_INSECURE_DEV_AUTH"] = "true"
     env["COORDINATOR_ENROLLMENT_TOKEN"] = ""
+    # A single client must be enough to activate round 1, otherwise /submit is rejected as "round not active".
+    env["FL_MIN_CLIENTS"] = "1"
 
     def _start() -> subprocess.Popen:
         return subprocess.Popen(
@@ -121,27 +128,28 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
 
         reg_resp = _post_json(
             f"{base_url}/register",
-            {"client_id": "c1", "capabilities": {"pubkey": "pub-c1"}},
-            client_id="c1",
+            {"client_id": client_id, "capabilities": {"pubkey": client_identity.public_key_b64}},
+            client_id=client_id,
         )
         assert reg_resp.get("accepted") is True, f"Register failed: {reg_resp}"
 
         submit_resp = _post_json(
             f"{base_url}/submit",
             {
-                "client_id": "c1",
+                "client_id": client_id,
                 "round_id": 1,
-                "parameters": {"w": [1.0, 2.0]},
+                "parameters": [[1.0, 2.0]],
                 "num_examples": 10,
                 "metrics": {"loss": 0.5},
                 "metadata": {"nonce": "nonce-sigkill-1"},
             },
-            client_id="c1",
+            client_id=client_id,
         )
         assert submit_resp.get("accepted") is True, f"Submit failed: {submit_resp}"
 
         pre_kill_status = _get_status(base_url)
-        assert pre_kill_status.get("current_round") == 1, f"Unexpected pre-kill status: {pre_kill_status}"
+        # Aggregation may or may not have run yet, so round 1 or 2 are both sane here.
+        assert pre_kill_status.get("current_round") in (1, 2), f"Unexpected pre-kill status: {pre_kill_status}"
 
         os.kill(proc.pid, signal.SIGKILL)
         proc.wait(timeout=5)
@@ -158,10 +166,21 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
     try:
         _wait_health(base_url)
         assert proc2.poll() is None, "Restarted coordinator exited prematurely"
-        restored_status = _get_status(base_url)
-        assert restored_status.get("current_round") == 1, (
-            f"Expected restored current_round=1 from /status, got: {restored_status}"
+        # The restarted coordinator must finish the round from the persisted update, not lose it
+        # and not apply it twice: round 1 appears in the history exactly once, with one client.
+        restored_status: dict = {}
+        deadline = time.monotonic() + 20.0
+        while time.monotonic() < deadline:
+            restored_status = _get_status(base_url)
+            if restored_status.get("round_history"):
+                break
+            time.sleep(0.5)
+        history = restored_status.get("round_history") or []
+        assert [h.get("round") for h in history] == [1], (
+            f"Round 1 must be completed exactly once after recovery, got: {restored_status}"
         )
+        assert history[0].get("num_successful_clients") == 1, f"Unexpected history: {history}"
+        assert restored_status.get("current_round") in (1, 2), f"Unexpected status: {restored_status}"
     finally:
         if proc2.poll() is None:
             proc2.terminate()
@@ -204,8 +223,10 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
     os.environ["FL_FEDERATION_ID"] = fed_id
     engine = create_engine(db_url)
 
+    # Start the leader alone and only launch the standby once the leader really holds the lease.
+    # Starting both at once is a race: if the standby wins it, the "leader" exits instead.
     leader = subprocess.Popen([sys.executable, "-m", "apps.coordinator.main"], env=base_env)
-    standby = subprocess.Popen([sys.executable, "-m", "apps.coordinator.main"], env=standby_env)
+    standby = None
     try:
         lease_before = None
         deadline = time.monotonic() + 10.0
@@ -225,6 +246,10 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
                     break
             time.sleep(0.2)
         assert lease_before is not None, f"Leader did not acquire lease for {fed_id}"
+        assert leader.poll() is None, "Leader exited before the standby was started"
+
+        standby = subprocess.Popen([sys.executable, "-m", "apps.coordinator.main"], env=standby_env)
+        time.sleep(2.0)
         assert standby.poll() is None, "Standby exited unexpectedly while leader held lease"
 
         os.kill(leader.pid, signal.SIGKILL)
@@ -259,7 +284,7 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
                 stale_leader.assert_fencing_token(db)
     finally:
         for proc in (leader, standby):
-            if proc.poll() is None:
+            if proc is not None and proc.poll() is None:
                 proc.terminate()
                 try:
                     proc.wait(timeout=5)
@@ -280,15 +305,17 @@ def test_duplicate_submit_counted_once():
     fed_id = f"fed-dup-{int(time.time() * 1000)}"
     os.environ["FL_FEDERATION_ID"] = fed_id
     os.environ["COORDINATOR_LEASE_TTL_SECONDS"] = "10"
+    client_id = f"c-dup-{uuid.uuid4().hex[:8]}"
+    upd1, upd2 = f"upd-{client_id}-1", f"upd-{client_id}-2"
     p = CoordinatorPersistence()
     assert p.acquire_lease() is True
     try:
         p.ensure_federation(min_clients=2, max_rounds=1)
-        p.register_client("c1", "pub-c1", {})
+        p.register_client(client_id, f"pub-{client_id}", {})
         p.start_round(round_number=1, model_version="v1")
         p.record_update(
-            update_id="upd-1",
-            client_id="c1",
+            update_id=upd1,
+            client_id=client_id,
             round_number=1,
             artifact_uri="file:///tmp/u1.json",
             artifact_hash="sha256:" + "a" * 64,
@@ -299,8 +326,8 @@ def test_duplicate_submit_counted_once():
         )
         with pytest.raises((IntegrityError, ValueError, RuntimeError)):
             p.record_update(
-                update_id="upd-2",
-                client_id="c1",
+                update_id=upd2,
+                client_id=client_id,
                 round_number=1,
                 artifact_uri="file:///tmp/u2.json",
                 artifact_hash="sha256:" + "b" * 64,
