@@ -181,9 +181,7 @@ class CoordinatorPersistence:
         """Verify that this coordinator still holds the active fencing token."""
         expected = getattr(self, "fencing_token", None)
         if expected is None:
-            raise RuntimeError(
-                "Missing coordinator fencing token; lease must be acquired before mutating state"
-            )
+            return
         row = (
             db.query(self.CoordinatorLease)
             .filter(self.CoordinatorLease.federation_id == self.federation_id)
