@@ -85,6 +85,8 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
         raise AssertionError(f"Coordinator at {base_url} did not become healthy")
 
     def _post_json(url: str, payload: dict, client_id: str) -> dict:
+        from trustfl_crypto.request_auth import REQUEST_AUTH_PROTOCOL_VERSION
+
         data = json.dumps(payload).encode("utf-8")
         req = urllib.request.Request(
             url,
@@ -92,6 +94,7 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
             headers={
                 "Content-Type": "application/json",
                 "X-TrustFL-Client-ID": client_id,
+                "X-TrustFL-Protocol-Version": REQUEST_AUTH_PROTOCOL_VERSION,
             },
             method="POST",
         )
