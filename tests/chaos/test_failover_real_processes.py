@@ -64,6 +64,7 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
     env["FL_FEDERATION_ID"] = fed_id
     env["API_ADMIN_KEY"] = admin_key
     env["COORDINATOR_INSECURE_DEV"] = "true"
+    env["COORDINATOR_ENROLLMENT_TOKEN"] = ""
 
     def _start() -> subprocess.Popen:
         return subprocess.Popen(
