@@ -63,6 +63,7 @@ def authorization_fixture(tmp_path, monkeypatch):
 
     persistence = CoordinatorPersistence()
     persistence.SessionLocal = session_factory
+    assert persistence.acquire_lease()
     state = CoordinatorState(
         min_clients=1,
         num_rounds=2,

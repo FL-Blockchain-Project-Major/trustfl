@@ -45,7 +45,8 @@ def _subprocess_env(db_url: str, tmp_path: Path) -> dict[str, str]:
 
 @pytest.mark.timeout(90)
 def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
-    """Register a client, accept 1 update in Postgres, SIGKILL coordinator, restart on same DB, and verify state."""
+    """Register a client and submit 1 update via HTTP to a live coordinator, SIGKILL it, restart on same DB, and verify /status recovers."""
+    import json
     import socket
     import urllib.request
 
@@ -57,9 +58,11 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
         port = s.getsockname()[1]
 
     fed_id = f"fed-sigkill-{port}"
+    admin_key = "test-admin-key-sigkill"
     env = _subprocess_env(db_url, tmp_path)
     env["COORDINATOR_PORT"] = str(port)
     env["FL_FEDERATION_ID"] = fed_id
+    env["API_ADMIN_KEY"] = admin_key
 
     def _start() -> subprocess.Popen:
         return subprocess.Popen(
@@ -81,28 +84,59 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
                 time.sleep(0.2)
         raise AssertionError(f"Coordinator at {base_url} did not become healthy")
 
+    def _post_json(url: str, payload: dict, client_id: str) -> dict:
+        data = json.dumps(payload).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "X-TrustFL-Client-ID": client_id,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+            return json.loads(resp.read().decode("utf-8"))
+
+    def _get_status(base_url: str) -> dict:
+        req = urllib.request.Request(
+            f"{base_url}/status",
+            headers={"Authorization": f"Bearer {admin_key}"},
+            method="GET",
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            assert resp.status == 200
+            return json.loads(resp.read().decode("utf-8"))
+
     base_url = f"http://127.0.0.1:{port}"
     proc = _start()
     try:
         _wait_health(base_url)
 
-        os.environ["DATABASE_URL"] = db_url
-        os.environ["FL_FEDERATION_ID"] = fed_id
-        p = CoordinatorPersistence()
-        p.ensure_federation(min_clients=2, max_rounds=1)
-        p.register_client("c1", "pub-c1", {})
-        p.start_round(round_number=1, model_version="v1")
-        p.record_update(
-            update_id="upd-sigkill-1",
+        reg_resp = _post_json(
+            f"{base_url}/register",
+            {"client_id": "c1", "capabilities": {"pubkey": "pub-c1"}},
             client_id="c1",
-            round_number=1,
-            artifact_uri="file:///tmp/u1.json",
-            artifact_hash="sha256:" + "a" * 64,
-            num_examples=10,
-            metrics={"loss": 0.5},
-            nonce="nonce-sigkill-1",
-            verified=True,
         )
+        assert reg_resp.get("accepted") is True, f"Register failed: {reg_resp}"
+
+        submit_resp = _post_json(
+            f"{base_url}/submit",
+            {
+                "client_id": "c1",
+                "round_id": 1,
+                "parameters": {"w": [1.0, 2.0]},
+                "num_examples": 10,
+                "metrics": {"loss": 0.5},
+                "metadata": {"nonce": "nonce-sigkill-1"},
+            },
+            client_id="c1",
+        )
+        assert submit_resp.get("accepted") is True, f"Submit failed: {submit_resp}"
+
+        pre_kill_status = _get_status(base_url)
+        assert pre_kill_status.get("current_round") == 1, f"Unexpected pre-kill status: {pre_kill_status}"
 
         os.kill(proc.pid, signal.SIGKILL)
         proc.wait(timeout=5)
@@ -119,6 +153,10 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
     try:
         _wait_health(base_url)
         assert proc2.poll() is None, "Restarted coordinator exited prematurely"
+        restored_status = _get_status(base_url)
+        assert restored_status.get("current_round") == 1, (
+            f"Expected restored current_round=1 from /status, got: {restored_status}"
+        )
     finally:
         if proc2.poll() is None:
             proc2.terminate()
