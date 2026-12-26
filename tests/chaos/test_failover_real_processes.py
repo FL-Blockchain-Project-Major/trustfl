@@ -20,6 +20,28 @@ def _require_pg_url() -> str:
     return url
 
 
+def _persistence_on(db_url: str, fed_id: str, monkeypatch: pytest.MonkeyPatch):
+    """Return a CoordinatorPersistence that talks to *db_url*, whatever else has been imported.
+
+    ``apps.api.api.db.session`` reads DATABASE_URL once, at first import, and falls back to a
+    SQLite file. In the full suite other test modules import it during collection, so its
+    module-level ``SessionLocal`` can point at a different database than the coordinator
+    subprocesses use. Bind the session factory explicitly instead of trusting the environment.
+    """
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from apps.coordinator.persistence import CoordinatorPersistence
+
+    monkeypatch.setenv("DATABASE_URL", db_url)
+    monkeypatch.setenv("FL_FEDERATION_ID", fed_id)
+    persistence = CoordinatorPersistence()
+    persistence.SessionLocal = sessionmaker(
+        autocommit=False, autoflush=False, bind=create_engine(db_url)
+    )
+    return persistence
+
+
 def _subprocess_env(db_url: str, tmp_path: Path) -> dict[str, str]:
     repo_root = Path(__file__).resolve().parents[2]
     env = os.environ.copy()
@@ -44,7 +66,7 @@ def _subprocess_env(db_url: str, tmp_path: Path) -> dict[str, str]:
 
 
 @pytest.mark.timeout(90)
-def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
+def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Register a client and submit 1 update via HTTP to a live coordinator, SIGKILL it, restart on same DB, and verify /status recovers."""
     import json
     import socket
@@ -52,7 +74,6 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
 
     from trustfl_crypto.keys import ClientIdentity
 
-    from apps.coordinator.persistence import CoordinatorPersistence
 
     db_url = _require_pg_url()
     # The coordinator validates the key, so the client needs a real Ed25519 identity.
@@ -191,9 +212,7 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
                 proc2.wait(timeout=5)
 
     # Verify the federation, client, round, and single update record in Postgres are intact after SIGKILL + restart.
-    os.environ["DATABASE_URL"] = db_url
-    os.environ["FL_FEDERATION_ID"] = fed_id
-    p = CoordinatorPersistence()
+    p = _persistence_on(db_url, fed_id, monkeypatch)
     with p._session() as db:
         fed = db.query(p.Federation).filter_by(id=fed_id).first()
         assert fed is not None, f"Federation {fed_id} not found after restart"
@@ -206,11 +225,9 @@ def test_sigkill_mid_round_recovers_exactly_once(tmp_path: Path):
 
 
 @pytest.mark.timeout(90)
-def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
+def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     """Start leader and standby against Postgres; kill leader and verify standby takes lease, increments fencing token, and fences old leader."""
     from sqlalchemy import create_engine, text
-
-    from apps.coordinator.persistence import CoordinatorPersistence
 
     db_url = _require_pg_url()
     base_env = _subprocess_env(db_url, tmp_path)
@@ -219,8 +236,6 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
     standby_env = dict(base_env)
     standby_env["COORDINATOR_STANDBY"] = "true"
 
-    os.environ["DATABASE_URL"] = db_url
-    os.environ["FL_FEDERATION_ID"] = fed_id
     engine = create_engine(db_url)
 
     # Start the leader alone and only launch the standby once the leader really holds the lease.
@@ -277,7 +292,7 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
         )
 
         # Verify the old leader's stale fencing token is rejected.
-        stale_leader = CoordinatorPersistence()
+        stale_leader = _persistence_on(db_url, fed_id, monkeypatch)
         stale_leader.fencing_token = token_before
         with pytest.raises(RuntimeError, match="Stale coordinator fencing token"):
             with stale_leader._session() as db:
@@ -294,20 +309,16 @@ def test_standby_takes_over_and_old_leader_is_fenced(tmp_path: Path):
 
 
 @pytest.mark.timeout(90)
-def test_duplicate_submit_counted_once():
+def test_duplicate_submit_counted_once(monkeypatch: pytest.MonkeyPatch):
     """Verify duplicate submit for the same (round, client) is rejected in Postgres."""
     from sqlalchemy.exc import IntegrityError
 
-    from apps.coordinator.persistence import CoordinatorPersistence
-
     db_url = _require_pg_url()
-    os.environ["DATABASE_URL"] = db_url
     fed_id = f"fed-dup-{int(time.time() * 1000)}"
-    os.environ["FL_FEDERATION_ID"] = fed_id
-    os.environ["COORDINATOR_LEASE_TTL_SECONDS"] = "10"
+    monkeypatch.setenv("COORDINATOR_LEASE_TTL_SECONDS", "10")
     client_id = f"c-dup-{uuid.uuid4().hex[:8]}"
     upd1, upd2 = f"upd-{client_id}-1", f"upd-{client_id}-2"
-    p = CoordinatorPersistence()
+    p = _persistence_on(db_url, fed_id, monkeypatch)
     assert p.acquire_lease() is True
     try:
         p.ensure_federation(min_clients=2, max_rounds=1)

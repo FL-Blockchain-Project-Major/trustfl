@@ -419,13 +419,33 @@ jobs:
 
       - name: Validate rendered manifests against Kubernetes schemas
         run: |
-          kubeconform \
-            -strict \
-            -summary \
-            -skip PrometheusRule \
-            -kubernetes-version 1.31.0 \
-            /tmp/trustfl-kustomize.yaml \
-            /tmp/trustfl-helm.yaml
+          # kubeconform downloads each schema from raw.githubusercontent.com. That download
+          # fails now and then ("giving up after 3 attempt(s)"), which is not a manifest
+          # problem. Retry only that case, so a genuinely invalid manifest still fails at once.
+          mkdir -p /tmp/kubeconform-cache
+          for attempt in 1 2 3 4; do
+            set +e
+            kubeconform \
+              -strict \
+              -summary \
+              -skip PrometheusRule \
+              -kubernetes-version 1.31.0 \
+              -cache /tmp/kubeconform-cache \
+              /tmp/trustfl-kustomize.yaml \
+              /tmp/trustfl-helm.yaml 2>&1 | tee /tmp/kubeconform.log
+            status=${PIPESTATUS[0]}
+            set -e
+            if [ "$status" -eq 0 ]; then
+              exit 0
+            fi
+            if ! grep -q "failed downloading schema" /tmp/kubeconform.log; then
+              exit "$status"
+            fi
+            echo "Schema download failed (attempt ${attempt}/4); retrying in $((attempt * 20))s"
+            sleep $((attempt * 20))
+          done
+          echo "kubeconform could not download its schemas after 4 attempts" >&2
+          exit 1
 
   docker-build:
     needs: [python-tests, frontend-tests, contract-tests, zk-tests]
