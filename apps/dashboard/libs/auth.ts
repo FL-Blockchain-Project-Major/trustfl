@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
+import { OIDC_SESSION_COOKIE_NAME, verifyOidcSession } from "./oidc";
 
 export const SESSION_COOKIE_NAME = "trustfl_dashboard_session";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -107,4 +108,24 @@ export function authorizeDashboardRequest(request: NextRequest): AuthCheckResult
     status: 401,
     detail: "Dashboard authentication required",
   };
+}
+
+/**
+ * Like authorizeDashboardRequest, but a valid Google (OIDC) session also counts.  The
+ * session is validated by the API.  An explicit Authorization header is never overridden:
+ * a wrong Bearer token stays rejected even if a valid OIDC cookie is also present.
+ */
+export async function authorizeDashboardOrOidc(request: NextRequest): Promise<AuthCheckResult> {
+  const keyResult = authorizeDashboardRequest(request);
+  if (keyResult.authorized) {
+    return keyResult;
+  }
+  if (request.headers.get("authorization")) {
+    return keyResult;
+  }
+  const oidcCookie = request.cookies.get(OIDC_SESSION_COOKIE_NAME)?.value || "";
+  if (oidcCookie && (await verifyOidcSession(oidcCookie))) {
+    return { authorized: true };
+  }
+  return keyResult;
 }

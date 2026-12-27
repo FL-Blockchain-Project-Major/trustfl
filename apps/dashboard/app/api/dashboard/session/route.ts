@@ -5,6 +5,7 @@ import {
   safeTokenEqual,
   signSessionToken,
 } from "../../../../libs/auth";
+import { OIDC_SESSION_COOKIE_NAME, revokeOidcSession } from "../../../../libs/oidc";
 
 const MAX_ATTEMPTS = 5;
 const WINDOW_MS = 60 * 1000;
@@ -88,8 +89,20 @@ export async function POST(request: NextRequest) {
   return response;
 }
 
-export async function DELETE() {
+export async function DELETE(request?: NextRequest) {
+  const oidcCookie = request?.cookies.get(OIDC_SESSION_COOKIE_NAME)?.value || "";
+  if (oidcCookie) {
+    await revokeOidcSession(oidcCookie);
+  }
   const response = NextResponse.json({ authenticated: false }, { status: 200 });
+  response.cookies.set({
+    name: OIDC_SESSION_COOKIE_NAME,
+    value: "",
+    httpOnly: true,
+    sameSite: "lax",
+    path: "/",
+    maxAge: 0,
+  });
   response.cookies.set({
     name: SESSION_COOKIE_NAME,
     value: "",

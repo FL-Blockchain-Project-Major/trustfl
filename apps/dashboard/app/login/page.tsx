@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 
 export default function LoginPage() {
@@ -8,6 +8,23 @@ export default function LoginPage() {
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const router = useRouter();
+  // NEXT_PUBLIC_* values are fixed at build time, so also ask the server at runtime.
+  const [oidcEnabled, setOidcEnabled] = useState(process.env.NEXT_PUBLIC_OIDC_ENABLED === "true");
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch("/api/auth/oidc/status", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : { enabled: false }))
+      .then((data) => {
+        if (!cancelled && data?.enabled === true) {
+          setOidcEnabled(true);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -63,7 +80,7 @@ export default function LoginPage() {
         >
           {loading ? "Signing in..." : "Sign in"}
         </button>
-        {process.env.NEXT_PUBLIC_OIDC_ENABLED === "true" && (
+        {oidcEnabled && (
           <a
             href="/api/auth/oidc/login"
             className="block w-full text-center rounded-md border border-slate-700 bg-slate-800 hover:bg-slate-700 px-4 py-2 text-sm font-medium text-slate-100"

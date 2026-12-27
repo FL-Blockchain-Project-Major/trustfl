@@ -1,0 +1,18 @@
+{
+  "seed": 42,
+  "num_clients": 3,
+  "clients": {
+    "client-001": {
+      "count": 183,
+      "checksum": "sha256:b7d8a14b0e489fcf1509cef74925fa1c56da140283950f860fdf44707a240dcc"
+    },
+    "client-002": {
+      "count": 183,
+      "checksum": "sha256:9ed84de382402128aa7963dcfd8c4d4151c383459b24ee2db93ca1e6fd55968f"
+    },
+    "client-003": {
+      "count": 182,
+      "checksum": "sha256:948f6cef3861caf4f62fb48840da9340880a2fd68e2390877d6e6a51bd880171"
+    }
+  }
+}

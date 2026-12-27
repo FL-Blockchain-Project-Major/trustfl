@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { authorizeDashboardRequest } from "../../../../libs/auth";
+import { authorizeDashboardOrOidc } from "../../../../libs/auth";
 
 const API_BASE = process.env.INTERNAL_API_URL || process.env.NEXT_PUBLIC_API_URL || "http://127.0.0.1:8000";
 const READ_ONLY_PREFIXES = ["federations", "rounds", "updates", "clients", "artifacts", "blockchain", "health", "proofs"];
@@ -14,7 +14,7 @@ export async function GET(
     return NextResponse.json({ detail: "Path is not available through dashboard proxy" }, { status: 404 });
   }
 
-  const auth = authorizeDashboardRequest(request);
+  const auth = await authorizeDashboardOrOidc(request);
   if (auth.authorized === false) {
     return NextResponse.json({ detail: auth.detail }, { status: auth.status });
   }

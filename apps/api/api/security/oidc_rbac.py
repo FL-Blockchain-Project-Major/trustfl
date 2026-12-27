@@ -288,6 +288,22 @@ def authenticate_oidc_session_cookie(request: Request) -> OIDCPrincipal | None:
     )
 
 
+def _post_login_url() -> str | None:
+    """Fixed, operator-configured landing page after a successful login.
+
+    It is read from the environment only (never from the request), so it cannot be
+    used as an open redirect.  Anything that is not an absolute http(s) URL is ignored
+    and the callback keeps returning its JSON body.
+    """
+    raw = os.getenv("OIDC_POST_LOGIN_URL", "").strip()
+    if not raw:
+        return None
+    parsed = urllib.parse.urlparse(raw)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        return None
+    return raw
+
+
 oidc_router = APIRouter(prefix="/auth/oidc", tags=["Auth"])
 
 
@@ -391,8 +407,12 @@ def oidc_callback(request: Request, response: Response, code: str | None = None,
         }
     )
     is_prod = get_environment() != "development"
-    response.delete_cookie(OIDC_TX_COOKIE)
-    response.set_cookie(
+    landing = _post_login_url()
+    target: Response = (
+        RedirectResponse(url=landing, status_code=status.HTTP_302_FOUND) if landing else response
+    )
+    target.delete_cookie(OIDC_TX_COOKIE)
+    target.set_cookie(
         OIDC_SESSION_COOKIE,
         session_cookie,
         httponly=True,
@@ -400,7 +420,20 @@ def oidc_callback(request: Request, response: Response, code: str | None = None,
         secure=is_prod,
         max_age=3600,
     )
+    if landing:
+        return target
     return {"status": "ok", "role": principal.role.value}
+
+
+@oidc_router.get("/session")
+def oidc_session(request: Request):
+    """Report the signed-in OIDC user.  The dashboard calls this server-to-server to
+    validate the session cookie it receives, so revocation and role mapping stay in
+    one place (this API)."""
+    principal = authenticate_oidc_session_cookie(request)
+    if principal is None:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "No OIDC session")
+    return {"email": principal.email, "role": principal.role.value}
 
 
 @oidc_router.post("/logout")

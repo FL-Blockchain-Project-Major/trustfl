@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { OIDC_SESSION_COOKIE_NAME, verifyOidcSession } from "./libs/oidc";
 
 const SESSION_COOKIE_NAME = "trustfl_dashboard_session";
 
@@ -108,6 +109,7 @@ export async function middleware(request: NextRequest) {
   if (
     pathname === "/login" ||
     pathname.startsWith("/api/dashboard/session") ||
+    pathname.startsWith("/api/auth/oidc/") ||
     pathname.startsWith("/_next") ||
     pathname === "/favicon.ico"
   ) {
@@ -115,26 +117,25 @@ export async function middleware(request: NextRequest) {
   }
 
   const dashboardKey = process.env.DASHBOARD_ACCESS_KEY?.trim() || "";
-  if (!dashboardKey) {
-    if (!isProductionEnv() && process.env.ALLOW_UNAUTHENTICATED_DASHBOARD === "true") {
+  if (dashboardKey) {
+    const sessionCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value || "";
+    if (await verifySessionTokenEdge(sessionCookie, dashboardKey)) {
       return next();
     }
-    if (pathname.startsWith("/api/")) {
-      return unauthorized();
-    }
-    return toLogin();
+  } else if (!isProductionEnv() && process.env.ALLOW_UNAUTHENTICATED_DASHBOARD === "true") {
+    return next();
   }
 
-  const sessionCookie = request.cookies.get(SESSION_COOKIE_NAME)?.value || "";
-  const valid = await verifySessionTokenEdge(sessionCookie, dashboardKey);
-  if (!valid) {
-    if (pathname.startsWith("/api/")) {
-      return unauthorized();
-    }
-    return toLogin();
+  // Google sign-in: the API validates the session (signature, expiry, revocation, role).
+  const oidcCookie = request.cookies.get(OIDC_SESSION_COOKIE_NAME)?.value || "";
+  if (oidcCookie && (await verifyOidcSession(oidcCookie))) {
+    return next();
   }
 
-  return next();
+  if (pathname.startsWith("/api/")) {
+    return unauthorized();
+  }
+  return toLogin();
 }
 
 export const config = {

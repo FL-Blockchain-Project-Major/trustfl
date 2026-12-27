@@ -13,7 +13,7 @@ These steps require external accounts, credentials, hardware, or human reviewers
    - `OIDC_SESSION_SECRET`
    - `OIDC_ADMIN_EMAILS`
    - `OIDC_READ_EMAILS`
-3. Optional on the Dashboard: `NEXT_PUBLIC_OIDC_ENABLED=true`.
+3. For sign-in through the dashboard also set `OIDC_POST_LOGIN_URL` (API) and `OIDC_LOGIN_URL` (dashboard); see `docs/runbooks/oidc_google_setup.md` §3.
 
 ## 2. HashiCorp Vault Transit Provisioning (`S11`)
 1. Provision a production HashiCorp Vault cluster and enable the `transit` secrets engine with Ed25519 keys.

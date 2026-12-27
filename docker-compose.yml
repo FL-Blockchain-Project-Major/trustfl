@@ -120,6 +120,14 @@ services:
       - WEB3_PROVIDER_URI=${WEB3_PROVIDER_URI:-http://hardhat:8545}
       - CORS_ALLOWED_ORIGINS=${CORS_ALLOWED_ORIGINS:-http://localhost:3000}
       - REDIS_URL=${REDIS_URL:-redis://redis:6379/0}
+      # Google sign-in (optional). Empty values leave it disabled; see docs/runbooks/oidc_google_setup.md.
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+      - OIDC_REDIRECT_URI=${OIDC_REDIRECT_URI:-}
+      - OIDC_POST_LOGIN_URL=${OIDC_POST_LOGIN_URL:-}
+      - OIDC_SESSION_SECRET=${OIDC_SESSION_SECRET:-}
+      - OIDC_ADMIN_EMAILS=${OIDC_ADMIN_EMAILS:-}
+      - OIDC_READ_EMAILS=${OIDC_READ_EMAILS:-}
     ports:
       - "${API_BIND_ADDRESS:-127.0.0.1}:${API_HOST_PORT:-8000}:8000"
     depends_on:
@@ -358,6 +366,8 @@ services:
       - API_READ_KEY=${API_READ_KEY:-trustfl-read-dev}
       - API_ADMIN_KEY=${API_ADMIN_KEY:-trustfl-admin-dev}
       - DASHBOARD_ACCESS_KEY=${DASHBOARD_ACCESS_KEY-}
+      # Browser-reachable API login URL; empty hides "Sign in with Google".
+      - OIDC_LOGIN_URL=${OIDC_LOGIN_URL:-}
     ports:
       - "${DASHBOARD_BIND_ADDRESS:-127.0.0.1}:${DASHBOARD_HOST_PORT:-3000}:3000"
     depends_on:
