@@ -59,4 +59,23 @@ test.describe('dashboard browser e2e', () => {
     expect(cspViolations, 'CSP violations during login and navigation').toEqual([]);
     expect(consoleErrors, 'console errors during login and navigation').toEqual([]);
   });
+
+  test('sign out ends the session', async ({ page }) => {
+    await page.goto('/login', { waitUntil: 'load' });
+    await page.fill('input[placeholder="Dashboard access key"]', DASHBOARD_KEY);
+    await Promise.all([page.waitForURL('**/rounds'), page.click('button[type="submit"]')]);
+
+    // The session bar offers "Sign out" on signed-in pages and not on /login.
+    const signOut = page.getByRole('button', { name: 'Sign out' });
+    await expect(signOut).toBeVisible();
+    await Promise.all([page.waitForURL('**/login'), signOut.click()]);
+    await expect(page.locator('input[placeholder="Dashboard access key"]')).toBeVisible();
+    await expect(page.getByRole('button', { name: 'Sign out' })).toHaveCount(0);
+
+    // The session is really gone: protected pages and the data proxy refuse us.
+    await page.goto('/rounds');
+    await expect(page).toHaveURL(/\/login$/);
+    const proxied = await page.request.get('/api/dashboard/federations');
+    expect(proxied.status()).toBe(401);
+  });
 });

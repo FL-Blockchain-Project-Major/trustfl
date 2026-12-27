@@ -31,7 +31,7 @@ On the dashboard service (runtime variable, no rebuild needed):
 How it behaves:
 - Google users are admitted by the same email lists: `OIDC_ADMIN_EMAILS` and `OIDC_READ_EMAILS`. Anyone else gets a 403 from the API.
 - The dashboard serves Google users through its read-only proxy (read key, `GET` only). Roles are enforced by the API for direct API calls.
-- Sign-out (`DELETE /api/dashboard/session`) revokes the session at the API and clears the cookie.
+- Sign-out: every page except `/login` has a "Sign out" button in the top bar. It calls `DELETE /api/dashboard/session`, which revokes the session at the API and clears the cookies, then returns to `/login`. It does not sign you out of your Google account.
 - The session cookie is host-only. The dashboard and API must be reachable under the same hostname, for example `localhost` on two ports, or one domain with path routing behind a reverse proxy. Separate subdomains need a parent-domain cookie, which is not implemented.
 - The key-based login (`DASHBOARD_ACCESS_KEY`) keeps working next to it.
 
