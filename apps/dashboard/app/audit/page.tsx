@@ -1,9 +1,12 @@
 import { fetchAPI } from '../../libs/api';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ApiRecord = Record<string, any>;
+
 export default async function AuditTrailPage() {
-  let federations: any[] = [];
-  let rounds: any[] = [];
-  let txs: any[] = [];
+  let federations: ApiRecord[] = [];
+  let rounds: ApiRecord[] = [];
+  let txs: ApiRecord[] = [];
 
   try {
     federations = await fetchAPI('/federations/?limit=50');

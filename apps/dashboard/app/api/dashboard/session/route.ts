@@ -19,10 +19,6 @@ interface AttemptRecord {
 
 const attemptsByClient = new Map<string, AttemptRecord>();
 
-function _resetSessionRateLimiterForTests(): void {
-  attemptsByClient.clear();
-}
-
 function getClientKey(request: NextRequest): string {
   const forwarded = request.headers.get("x-forwarded-for");
   if (forwarded) {

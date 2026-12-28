@@ -1,10 +1,13 @@
 import { fetchAPI } from '../../libs/api';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ApiRecord = Record<string, any>;
+
 export default async function SecurityPage() {
-  let federations: any[] = [];
-  let updates: any[] = [];
-  let proofs: any[] = [];
-  let bctx: any[] = [];
+  let federations: ApiRecord[] = [];
+  let updates: ApiRecord[] = [];
+  const proofs: ApiRecord[] = [];
+  let bctx: ApiRecord[] = [];
 
   try {
     federations = await fetchAPI('/federations/');
@@ -48,9 +51,9 @@ export default async function SecurityPage() {
           <table className="min-w-full text-left whitespace-nowrap text-sm">
             <thead>
               <tr>
-                <th className="px-2 py-2 text-gray-500">Update ID</th>
-                <th className="px-2 py-2 text-gray-500">Protocol</th>
-                <th className="px-2 py-2 text-gray-500">Validity</th>
+                <th scope="col" className="px-2 py-2 text-gray-500">Update ID</th>
+                <th scope="col" className="px-2 py-2 text-gray-500">Protocol</th>
+                <th scope="col" className="px-2 py-2 text-gray-500">Validity</th>
               </tr>
             </thead>
             <tbody>
@@ -80,10 +83,10 @@ export default async function SecurityPage() {
           <table className="min-w-full text-left whitespace-nowrap text-sm">
             <thead>
               <tr>
-                <th className="px-2 py-2 text-gray-500">Contract</th>
-                <th className="px-2 py-2 text-gray-500">Function</th>
-                <th className="px-2 py-2 text-gray-500">Status</th>
-                <th className="px-2 py-2 text-gray-500">Tx Hash</th>
+                <th scope="col" className="px-2 py-2 text-gray-500">Contract</th>
+                <th scope="col" className="px-2 py-2 text-gray-500">Function</th>
+                <th scope="col" className="px-2 py-2 text-gray-500">Status</th>
+                <th scope="col" className="px-2 py-2 text-gray-500">Tx Hash</th>
               </tr>
             </thead>
             <tbody>

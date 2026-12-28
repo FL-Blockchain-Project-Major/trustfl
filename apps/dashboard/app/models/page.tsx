@@ -1,8 +1,11 @@
 import { fetchAPI } from '../../libs/api';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ApiRecord = Record<string, any>;
+
 export default async function ModelsPage() {
-  let federations: any[] = [];
-  let artifacts: any[] = [];
+  let federations: ApiRecord[] = [];
+  let artifacts: ApiRecord[] = [];
   try {
     federations = await fetchAPI('/federations/');
     if (federations.length > 0) {

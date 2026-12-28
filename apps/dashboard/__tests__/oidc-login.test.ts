@@ -176,4 +176,23 @@ describe("dashboard Google sign-in", () => {
       expect(apiCalls).toHaveLength(0);
     });
   });
+
+  describe("rate limiting (429)", () => {
+    it("returns 429 instead of logging out when /auth/oidc/session is rate limited", async () => {
+      global.fetch = jest.fn(async () => new Response(JSON.stringify({ detail: "Rate limit exceeded." }), { status: 429 })) as unknown as typeof fetch;
+
+      const pageRes = await middleware(req("http://localhost:3000/", { cookie: `trustfl_oidc_session=${GOOD}` }));
+      expect(pageRes.status).toBe(429);
+      expect(pageRes.headers.get("location")).toBeNull();
+      expect(await pageRes.text()).toContain("Too many requests");
+
+      const apiRes = await middleware(req("http://localhost:3000/api/dashboard/federations", { cookie: `trustfl_oidc_session=${GOOD}` }));
+      expect(apiRes.status).toBe(429);
+
+      const proxyRes = await proxyGet(req("http://localhost:3000/api/dashboard/rounds", { cookie: `trustfl_oidc_session=${GOOD}` }), {
+        params: Promise.resolve({ path: ["rounds"] }),
+      });
+      expect(proxyRes.status).toBe(429);
+    });
+  });
 });

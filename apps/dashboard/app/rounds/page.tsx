@@ -1,18 +1,22 @@
+import { CheckCircle2, Layers, ShieldCheck } from 'lucide-react';
 import { fetchAPI } from '../../libs/api';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ApiRecord = Record<string, any>;
+
 export default async function RoundsPage() {
-  let federations: any[] = [];
-  let rounds: any[] = [];
-  let updates: any[] = [];
-  let bctx: any[] = [];
-  const proofsByRoundClient: Record<string, any> = {};
+  let federations: ApiRecord[] = [];
+  let rounds: ApiRecord[] = [];
+  let updates: ApiRecord[] = [];
+  let bctx: ApiRecord[] = [];
+  const proofsByRoundClient: Record<string, ApiRecord> = {};
 
   try {
     federations = await fetchAPI('/federations/');
     if (federations.length > 0) {
       const fedId = federations[0].id;
       rounds = await fetchAPI(`/rounds/federation/${fedId}`);
-      
+
       updates = await fetchAPI(`/updates/federation/${fedId}`);
 
       await Promise.all(
@@ -39,82 +43,158 @@ export default async function RoundsPage() {
     console.error('Error fetching rounds page data:', err);
   }
 
+  const committedRounds = rounds.filter((r) => Boolean(r.merkle_root)).length;
+  const confirmedTxCount = rounds.filter((r) =>
+    bctx.some((tx) => tx.entity_id === r.id && tx.status === 'CONFIRMED')
+  ).length;
+
   return (
-    <div className="space-y-6">
-      <h2 className="text-2xl font-bold">Rounds</h2>
-      <div className="bg-white rounded shadow overflow-hidden overflow-x-auto">
-        <table className="min-w-full text-left whitespace-nowrap">
-          <thead className="bg-gray-100 text-gray-600 text-sm">
-            <tr>
-              <th className="px-6 py-3 font-medium">Round ID</th>
-              <th className="px-6 py-3 font-medium">Participating Clients</th>
-              <th className="px-6 py-3 font-medium">Aggregation Status</th>
-              <th className="px-6 py-3 font-medium">Model Version</th>
-              <th className="px-6 py-3 font-medium">Merkle Root</th>
-              <th className="px-6 py-3 font-medium">Transaction Info</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y text-sm">
-            {rounds.length === 0 ? (
+    <div className="console-shell">
+      <header className="console-header">
+        <div>
+          <p className="eyebrow">FEDERATION</p>
+          <h2 className="page-title">Rounds</h2>
+          <p className="muted">
+            Participating clients, Merkle commitments, and ledger transactions.
+          </p>
+        </div>
+      </header>
+
+      <section className="metrics-grid-3" aria-label="Rounds summary">
+        <div className="metric-card tone-blue">
+          <div className="metric-icon">
+            <Layers size={18} aria-hidden="true" />
+          </div>
+          <div>
+            <span>Total</span>
+            <strong>{rounds.length}</strong>
+            <small>{federations[0]?.name || federations[0]?.id || 'No active federation'}</small>
+          </div>
+        </div>
+        <div className="metric-card tone-green">
+          <div className="metric-icon">
+            <ShieldCheck size={18} aria-hidden="true" />
+          </div>
+          <div>
+            <span>Merkle committed</span>
+            <strong>{committedRounds}/{rounds.length}</strong>
+            <small>With committed root</small>
+          </div>
+        </div>
+        <div className="metric-card tone-cyan">
+          <div className="metric-icon">
+            <CheckCircle2 size={18} aria-hidden="true" />
+          </div>
+          <div>
+            <span>Ledger confirmed</span>
+            <strong>{confirmedTxCount}/{rounds.length}</strong>
+            <small>Confirmed on-chain</small>
+          </div>
+        </div>
+      </section>
+
+      <section className="panel">
+        <div className="table-wrap">
+          <table className="console-table">
+            <thead>
               <tr>
-                <td colSpan={6} className="px-6 py-4 text-center text-gray-500">No rounds found.</td>
+                <th scope="col">Round ID</th>
+                <th scope="col">Participating Clients</th>
+                <th scope="col">Aggregation Status</th>
+                <th scope="col">Model Version</th>
+                <th scope="col">Merkle Root</th>
+                <th scope="col">Transaction Info</th>
               </tr>
-            ) : (
-              rounds.map((r) => {
-                const roundUpdates = updates.filter(u => u.round_id === r.id);
-                const participatingClients = new Set(roundUpdates.map(u => u.client_id)).size;
-                const roundTx = bctx.find(tx => tx.entity_id === r.id);
-                
-                return (
-                  <tr key={r.id} className="hover:bg-gray-50">
-                    <td className="px-6 py-4 font-mono">{r.id}</td>
-                    <td className="px-6 py-4">{participatingClients}</td>
-                    <td className="px-6 py-4">
-                      <span className="px-2 py-1 rounded-full text-xs bg-blue-100 text-blue-700">
-                        {r.status}
-                      </span>
-                    </td>
-                    <td className="px-6 py-4">{r.model_version || 'Initial'}</td>
-                    <td className="px-6 py-4 font-mono text-xs">
-                      {r.merkle_root ? (
-                        <div className="space-y-1">
-                          <span title={r.merkle_root} className="text-green-700">
-                            {r.merkle_root.slice(0, 12)}... (Committed)
-                          </span>
-                          {roundUpdates.map((u) => {
-                            const proof = proofsByRoundClient[`${r.id}:${u.client_id}`];
-                            if (!proof) return null;
-                            return (
-                              <div key={u.id} className="flex items-center gap-1 text-[11px]">
-                                <span className="text-gray-600">{u.client_id}:</span>
-                                <span className={proof.verified ? 'px-1.5 py-0.5 rounded bg-green-100 text-green-800' : 'px-1.5 py-0.5 rounded bg-red-100 text-red-800'}>
-                                  {proof.verified ? 'Verified' : 'Unverified'}
-                                </span>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      ) : (
-                        <span className="text-gray-400">Pending</span>
-                      )}
-                    </td>
-                    <td className="px-6 py-4">
-                      {roundTx ? (
-                        <div className="flex flex-col">
-                          <span className="text-xs text-gray-500">Hash: {roundTx.tx_hash ? `${roundTx.tx_hash.substring(0, 10)}...` : 'Pending'}</span>
-                          <span className={`text-xs ${roundTx.status === 'CONFIRMED' ? 'text-green-600' : 'text-yellow-600'}`}>Status: {roundTx.status}</span>
-                        </div>
-                      ) : (
-                        <span className="text-gray-400">None</span>
-                      )}
-                    </td>
-                  </tr>
-                );
-              })
-            )}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {rounds.length === 0 ? (
+                <tr>
+                  <td colSpan={6} className="py-12 text-center text-[#64748b]">
+                    No rounds found.
+                  </td>
+                </tr>
+              ) : (
+                rounds.map((r) => {
+                  const roundUpdates = updates.filter((u) => u.round_id === r.id);
+                  const participatingClients = new Set(roundUpdates.map((u) => u.client_id)).size;
+                  const roundTx = bctx.find((tx) => tx.entity_id === r.id);
+                  const normalizedStatus = String(r.status || '').toUpperCase();
+                  const statusTone = ['ACTIVE', 'VERIFIED', 'AGGREGATED', 'CONFIRMED', 'COMPLETED'].includes(normalizedStatus)
+                    ? 'status status-good'
+                    : ['FAILED', 'REJECTED'].includes(normalizedStatus)
+                      ? 'status status-bad'
+                      : 'status status-warn';
+
+                  return (
+                    <tr key={r.id}>
+                      <td className="mono font-medium text-[#10233f]" title={String(r.id)}>
+                        {r.id}
+                      </td>
+                      <td>
+                        <span className="font-semibold text-[#10233f]">{participatingClients}</span>
+                      </td>
+                      <td>
+                        <span className={statusTone}>{r.status}</span>
+                      </td>
+                      <td>{r.model_version || 'Initial'}</td>
+                      <td className="mono text-xs">
+                        {r.merkle_root ? (
+                          <div className="space-y-1.5 py-0.5">
+                            <span title={r.merkle_root} className="inline-block font-semibold text-[#087443]">
+                              {r.merkle_root.slice(0, 12)}... (Committed)
+                            </span>
+                            {roundUpdates.map((u) => {
+                              const proof = proofsByRoundClient[`${r.id}:${u.client_id}`];
+                              if (!proof) return null;
+                              return (
+                                <div key={u.id} className="flex items-center gap-1.5 text-[11px]">
+                                  <span className="max-w-[140px] truncate text-[#64748b]" title={u.client_id}>
+                                    {u.client_id}:
+                                  </span>
+                                  <span className={proof.verified ? 'status status-good' : 'status status-bad'}>
+                                    {proof.verified ? 'Verified' : 'Unverified'}
+                                  </span>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <span className="text-[#94a3b8]">Pending</span>
+                        )}
+                      </td>
+                      <td>
+                        {roundTx ? (
+                          <div className="flex flex-col items-start gap-1">
+                            <span
+                              className="mono text-xs text-[#43566e]"
+                              title={roundTx.tx_hash || undefined}
+                            >
+                              {roundTx.tx_hash ? `${roundTx.tx_hash.substring(0, 10)}...` : 'Pending'}
+                            </span>
+                            <span
+                              className={
+                                roundTx.status === 'CONFIRMED'
+                                  ? 'status status-good'
+                                  : roundTx.status === 'FAILED'
+                                    ? 'status status-bad'
+                                    : 'status status-warn'
+                              }
+                            >
+                              {roundTx.status}
+                            </span>
+                          </div>
+                        ) : (
+                          <span className="text-[#94a3b8]">None</span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
     </div>
   );
 }

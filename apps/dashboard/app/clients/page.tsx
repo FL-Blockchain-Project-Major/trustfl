@@ -1,10 +1,13 @@
 import { fetchAPI } from '../../libs/api';
 
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type ApiRecord = Record<string, any>;
+
 export default async function ClientsPage() {
-  let federations: any[] = [];
-  let clients: any[] = [];
-  let updates: any[] = [];
-  let proofs: any[] = [];
+  let federations: ApiRecord[] = [];
+  let clients: ApiRecord[] = [];
+  let updates: ApiRecord[] = [];
+  const proofs: ApiRecord[] = [];
 
   try {
     federations = await fetchAPI('/federations/');

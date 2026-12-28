@@ -304,6 +304,13 @@ def _post_login_url() -> str | None:
     return raw
 
 
+def _dashboard_login_error_url(landing: str, error_code: str) -> str:
+    """Build a same-origin /login?error=... URL from the configured post-login URL."""
+    parsed = urllib.parse.urlparse(landing)
+    base = f"{parsed.scheme}://{parsed.netloc}/login"
+    return f"{base}?{urllib.parse.urlencode({'error': error_code})}"
+
+
 oidc_router = APIRouter(prefix="/auth/oidc", tags=["Auth"])
 
 
@@ -393,9 +400,22 @@ def oidc_callback(request: Request, response: Response, code: str | None = None,
     if not id_token:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Missing id_token in OIDC response")
 
+    landing = _post_login_url()
     jwks_url = os.getenv("OIDC_JWKS_URL", DEFAULT_GOOGLE_JWKS_URL)
     claims = _verify_rs256_id_token(str(id_token), jwks_url)
-    principal = verify_google_id_claims(claims, expected_nonce=str(tx.get("nonce", "")))
+    try:
+        principal = verify_google_id_claims(claims, expected_nonce=str(tx.get("nonce", "")))
+    except HTTPException as exc:
+        if landing and exc.status_code == status.HTTP_403_FORBIDDEN:
+            detail_lower = str(exc.detail).lower()
+            error_code = "email_unverified" if "not verified" in detail_lower else "unauthorized"
+            err_resp = RedirectResponse(
+                url=_dashboard_login_error_url(landing, error_code),
+                status_code=status.HTTP_302_FOUND,
+            )
+            err_resp.delete_cookie(OIDC_TX_COOKIE)
+            return err_resp
+        raise
 
     session_cookie = _sign_cookie_payload(
         {
@@ -407,7 +427,6 @@ def oidc_callback(request: Request, response: Response, code: str | None = None,
         }
     )
     is_prod = get_environment() != "development"
-    landing = _post_login_url()
     target: Response = (
         RedirectResponse(url=landing, status_code=status.HTTP_302_FOUND) if landing else response
     )

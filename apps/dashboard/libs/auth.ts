@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import type { NextRequest } from "next/server";
-import { OIDC_SESSION_COOKIE_NAME, verifyOidcSession } from "./oidc";
+import { OIDC_SESSION_COOKIE_NAME, checkOidcSession } from "./oidc";
 
 export const SESSION_COOKIE_NAME = "trustfl_dashboard_session";
 const SESSION_TTL_MS = 8 * 60 * 60 * 1000;
@@ -54,7 +54,7 @@ export function verifySessionToken(token: string, secret: string, nowMs: number 
 
 export type AuthCheckResult =
   | { authorized: true }
-  | { authorized: false; status: 401 | 503; detail: string };
+  | { authorized: false; status: 401 | 429 | 503; detail: string };
 
 /**
  * Authenticate a dashboard proxy request using either:
@@ -124,8 +124,18 @@ export async function authorizeDashboardOrOidc(request: NextRequest): Promise<Au
     return keyResult;
   }
   const oidcCookie = request.cookies.get(OIDC_SESSION_COOKIE_NAME)?.value || "";
-  if (oidcCookie && (await verifyOidcSession(oidcCookie))) {
-    return { authorized: true };
+  if (oidcCookie) {
+    const oidcResult = await checkOidcSession(oidcCookie);
+    if (oidcResult.status === "ok") {
+      return { authorized: true };
+    }
+    if (oidcResult.status === "rate_limited") {
+      return {
+        authorized: false,
+        status: 429,
+        detail: "Too many requests. Please wait a moment and try again.",
+      };
+    }
   }
   return keyResult;
 }

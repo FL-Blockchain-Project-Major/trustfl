@@ -96,3 +96,20 @@ def test_session_endpoint_reports_role_and_honours_logout(mock_google):
 
     assert client.post("/auth/oidc/logout").status_code == 200
     assert client.get("/auth/oidc/session").status_code == 401
+
+
+def test_unauthorized_email_redirects_to_dashboard_error_page(mock_google, monkeypatch):
+    Base.metadata.create_all(bind=engine)
+    monkeypatch.setenv("OIDC_POST_LOGIN_URL", "http://localhost:3000/rounds")
+    cb = _login(TestClient(app), mock_google, email="unauthorized@example.com")
+    assert cb.status_code == 302
+    assert cb.headers["location"] == "http://localhost:3000/login?error=unauthorized"
+    assert "trustfl_oidc_session" not in cb.headers.get("set-cookie", "")
+
+
+def test_unauthorized_email_keeps_403_json_without_post_login_url(mock_google, monkeypatch):
+    Base.metadata.create_all(bind=engine)
+    monkeypatch.delenv("OIDC_POST_LOGIN_URL", raising=False)
+    cb = _login(TestClient(app), mock_google, email="unauthorized@example.com")
+    assert cb.status_code == 403
+    assert "not authorized" in cb.json()["detail"].lower()
