@@ -278,11 +278,15 @@ class _RecordingBlockchainClient:
         self.events.append(("record_aggregation", {"args": args, "kwargs": kwargs}))
         return f"0xagg_{args[0] if args else 'unknown'}"
 
-    def finalize_round(self, round_id: int, global_artifact_hash: str = "") -> str:
+    def finalize_round(self, round_id: int, global_artifact_hash: str = "", merkle_root: str = "") -> str:
         self.events.append(
             (
                 "finalize_round",
-                {"round_id": round_id, "global_artifact_hash": global_artifact_hash},
+                {
+                    "round_id": round_id,
+                    "global_artifact_hash": global_artifact_hash,
+                    "merkle_root": merkle_root,
+                },
             )
         )
         return f"0xfin_{round_id}"

@@ -43,6 +43,7 @@ class _StrictContractChain:
         self.rounds: dict[int, str] = {}  # round_id -> CREATED|ACTIVE|FINALIZED
         self.updates: dict[str, str] = {}  # update_id -> SUBMITTED|VERIFIED|AGGREGATED|REJECTED
         self.calls: list[tuple[str, object]] = []
+        self.finalize_roots: dict[int, str] = {}
         self.fail_next_record_aggregation: int = 0
         self.fail_next_finalize_round: int = 0
         self.fail_next_create_round: int = 0
@@ -111,9 +112,10 @@ class _StrictContractChain:
             self.updates[update_id] = "AGGREGATED"
             return True
 
-    def finalize_round(self, round_id: int, _model_version: str) -> bool:
+    def finalize_round(self, round_id: int, _model_version: str, merkle_root: str = "") -> bool:
         with self.lock:
             self.calls.append(("finalize_round", round_id))
+            self.finalize_roots[round_id] = merkle_root
             if self.fail_next_finalize_round > 0:
                 self.fail_next_finalize_round -= 1
                 return False
@@ -722,5 +724,13 @@ def test_http_server_completes_three_rounds_with_three_clients_via_deferred_aggr
         assert len(srv.state.round_history) == 3
         for r_num in (1, 2, 3):
             assert chain.rounds[r_num] == "FINALIZED"
+        # The root sent to the chain is the Merkle root stored with the round, not the model hash.
+        with SessionLocal() as db:
+            for r_num in (1, 2, 3):
+                row = db.get(Round, f"fed-default_round{r_num}")
+                assert row is not None and row.merkle_root
+                assert chain.finalize_roots[r_num] == row.merkle_root
+                assert len(row.merkle_root) == 64
+                assert chain.finalize_roots[r_num] != row.model_version
     finally:
         srv.stop()

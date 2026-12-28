@@ -444,7 +444,14 @@ class BlockchainClient:
     ) -> bool:
         """Finalize a training round with new global model hash and Merkle root."""
         model_b32 = _to_bytes32(new_global_model_version)
-        root_b32 = _to_bytes32(merkle_root) if merkle_root else _to_bytes32(new_global_model_version)
+        if not merkle_root:
+            # The contract rejects an empty root, so a caller without one gets the model hash
+            # stored in its place. That is not a Merkle commitment; make it visible.
+            logger.warning(
+                "finalize_round(%d) called without a Merkle root; storing the model hash instead",
+                round_id,
+            )
+        root_b32 = _to_bytes32(merkle_root) if merkle_root else model_b32
         with self._tx_lock:
             existing = self.round_registry.functions.getRound(round_id).call()
             status = int(existing[3])

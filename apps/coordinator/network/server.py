@@ -1515,7 +1515,9 @@ class CoordinatorState:
                 return self.blockchain_client.mark_verification_state(payload["update_id"], True)
             if event_type == "ROUND_COMMIT":
                 return self.blockchain_client.finalize_round(
-                    payload["round_id"], payload["model_version"]
+                    payload["round_id"],
+                    payload["model_version"],
+                    payload.get("merkle_root", ""),
                 )
             raise ValueError(f"unknown blockchain outbox event {event_type}")
 
@@ -1867,12 +1869,16 @@ class CoordinatorState:
                 self.persistence.enqueue_blockchain_event(
                     "ROUND_COMMIT",
                     event_key,
-                    {"round_id": round_id, "model_version": model_version},
+                    {
+                        "round_id": round_id,
+                        "model_version": model_version,
+                        "merkle_root": commit_state.get("merkle_root") or "",
+                    },
                     status="PROCESSING",
                 )
             try:
                 finalized = not self.blockchain_client or self.blockchain_client.finalize_round(
-                    round_id, model_version
+                    round_id, model_version, commit_state.get("merkle_root") or ""
                 )
             except OSError as exc:
                 logger.warning(

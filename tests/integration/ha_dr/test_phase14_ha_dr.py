@@ -363,7 +363,7 @@ class TestPhase14HADR(unittest.TestCase):
                 )
                 state._process_blockchain_outbox()
                 self.assertEqual(processed, ["round:1:commit:v1"])
-                fake_bc.finalize_round.assert_called_once_with(1, "v1")
+                fake_bc.finalize_round.assert_called_once_with(1, "v1", "")
         finally:
             rpc_srv.shutdown()
             rpc_srv.server_close()
