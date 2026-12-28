@@ -455,3 +455,9 @@
 - **Tests**: `apps/dashboard/__tests__/session-bar.test.tsx` (5) and a Playwright `sign out ends the session` test. Two mutations were caught: skipping the server call (3 tests fail) and navigating even when the server refuses (1 test fails).
 - **Verification**: real API plus built dashboard in Chromium. With the dashboard key and with Google sign-in (mock Google), Sign out returned to `/login`, the old Google cookie then got 401 at the API, and `/rounds` redirected to `/login`. The existing login-and-data Playwright test needs the full Compose stack and was not run.
 - **Not covered**: sign-out ends the TrustFL session only; the user stays signed in to their Google account.
+
+## verify_round.py on-chain check used the wrong function selector (2026-12-28)
+- **Gap found**: against the real Sepolia deployment, `verify_round.py --rpc-url ... --round-registry-address ...` failed on every round with `execution reverted` and empty data. The script called the contract with selector `2b8b7537`, but `getRoundMerkleRoot(uint256)` is `5546adb9`. A node reverts with no data when no function matches, so the on-chain Merkle check had never worked against a real contract.
+- **Why tests missed it**: the mock RPC server in `test_pr_a_merkle_cli_and_leaves.py` ignored the request body and always returned the stored root.
+- **Changes**: `scripts/verify_round.py` now uses `GET_ROUND_MERKLE_ROOT_SELECTOR = "5546adb9"`. The mock chain now answers only the right selector and round id and reverts otherwise, as a real node does. A new test recomputes the selector with keccak from the contract signature and checks the signature exists in `TrainingRoundRegistry.sol`.
+- **Verification**: the old selector makes two tests fail; the fixed script passes all six. The check itself against Sepolia is for the operator to run (`docs/runbooks/MANUAL_TESTING.md`).

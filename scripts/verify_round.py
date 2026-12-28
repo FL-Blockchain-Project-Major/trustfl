@@ -71,11 +71,14 @@ def _fetch_bytes(url: str, api_key: str | None = None) -> bytes:
         raise RuntimeError(f"cannot fetch {url}: {exc}") from exc
 
 
+# First four bytes of keccak256("getRoundMerkleRoot(uint256)"). The standard library has no
+# Keccak, so the value is fixed here and a unit test recomputes it from the signature.
+GET_ROUND_MERKLE_ROOT_SELECTOR = "5546adb9"
+
+
 def _eth_call_get_round_merkle_root(rpc_url: str, registry: str, round_id: int) -> str:
-    # Selector for getRoundMerkleRoot(uint256): 0x2b8b7537 (or computed via keccak256)
     # Using JSON-RPC eth_call with stdlib urllib.request
-    selector = "2b8b7537"
-    data = "0x" + selector + f"{round_id:064x}"
+    data = "0x" + GET_ROUND_MERKLE_ROOT_SELECTOR + f"{round_id:064x}"
     payload = json.dumps(
         {
             "jsonrpc": "2.0",

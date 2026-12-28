@@ -12,6 +12,9 @@ from packages.crypto.trustfl_crypto.merkle import MerkleTree
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = REPO_ROOT / "scripts" / "verify_round.py"
+# The selector the mock chain accepts. Written out here and not imported from the script, so
+# a wrong value in the script cannot also change what the test expects.
+GET_ROUND_MERKLE_ROOT_SELECTOR = "5546adb9"
 
 
 def _run_cli(args: list[str]) -> subprocess.CompletedProcess[str]:
@@ -75,8 +78,14 @@ def test_verify_round_cli_stdlib_clean_and_tamper(tmp_path: Path):
 
         def do_POST(self):
             length = int(self.headers.get("Content-Length", "0"))
-            _ = self.rfile.read(length)
-            raw = json.dumps({"jsonrpc": "2.0", "id": 1, "result": "0x" + state["chain_root"]}).encode("utf-8")
+            request = json.loads(self.rfile.read(length) or b"{}")
+            call_data = (request.get("params") or [{}])[0].get("data", "")
+            # A real node reverts with empty data when no function matches the selector.
+            if call_data == "0x" + GET_ROUND_MERKLE_ROOT_SELECTOR + f"{1:064x}":
+                reply = {"jsonrpc": "2.0", "id": 1, "result": "0x" + state["chain_root"]}
+            else:
+                reply = {"jsonrpc": "2.0", "id": 1, "error": {"code": 3, "message": "execution reverted", "data": "0x"}}
+            raw = json.dumps(reply).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -124,3 +133,20 @@ def test_verify_round_cli_stdlib_clean_and_tamper(tmp_path: Path):
     finally:
         srv.shutdown()
         srv.server_close()
+
+
+def test_on_chain_selector_is_the_keccak_of_the_contract_signature():
+    import importlib.util
+
+    from eth_utils import keccak
+
+    expected = keccak(text="getRoundMerkleRoot(uint256)")[:4].hex()
+    assert expected == GET_ROUND_MERKLE_ROOT_SELECTOR
+    spec = importlib.util.spec_from_file_location("verify_round_under_test", SCRIPT)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    assert module.GET_ROUND_MERKLE_ROOT_SELECTOR == expected
+    # The function must exist in the contract source with exactly this signature.
+    source = (REPO_ROOT / "packages" / "contracts" / "contracts" / "TrainingRoundRegistry.sol").read_text()
+    assert "function getRoundMerkleRoot(uint256 roundId) external view returns (bytes32)" in source
+
