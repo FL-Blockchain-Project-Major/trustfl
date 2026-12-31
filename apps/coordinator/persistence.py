@@ -777,9 +777,16 @@ class CoordinatorPersistence:
                 None,
             )
             latest = rounds[0] if rounds else None
+            # The global model lives on the newest round that has one. While a later
+            # round is still collecting, that round has no artifact yet, so looking
+            # only at ``rounds[0]`` made a restart forget the previous aggregate and
+            # advertise the initial model version to clients.
             artifact = None
-            if latest and latest.global_model_artifact_id:
-                artifact = db.get(self.ModelArtifact, latest.global_model_artifact_id)
+            for candidate in rounds:
+                if candidate.global_model_artifact_id:
+                    artifact = db.get(self.ModelArtifact, candidate.global_model_artifact_id)
+                    if artifact:
+                        break
             return {
                 "current_round": active.round_number
                 if active
