@@ -19,7 +19,7 @@ import { computeCommitment, buildWitness, extractProofMetadata } from "../src/zk
 // Helper: check that a fake proof is detected
 // ---------------------------------------------------------------------------
 async function poseidonHash(inputs) {
-  const poseidon = await buildPoseidon();
+  const poseidon = await buildPoseidon("bn128");
   const hash = poseidon(inputs.map(BigInt));
   return poseidon.F.toString(hash);
 }

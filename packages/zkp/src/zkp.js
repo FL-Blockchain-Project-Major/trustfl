@@ -48,7 +48,7 @@ let poseidonF;
 
 async function initPoseidon() {
   if (!poseidon) {
-    poseidon = await buildPoseidon();
+    poseidon = await buildPoseidon("bn128");
     poseidonF = poseidon.F;
   }
 }
