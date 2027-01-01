@@ -9,6 +9,24 @@ retention_days="${BACKUP_RETENTION_DAYS:-35}"
 
 umask 077
 mkdir -p "$BACKUP_DIR"
+
+# Refuse to dump with a newer pg_dump major version than the PostgreSQL server
+# (e.g., PG17 client against PG15 server emits transaction_timeout which fails on restore).
+pg_dump_major="$(pg_dump --version 2>/dev/null | grep -oE '[0-9]+' | head -n1 || true)"
+server_major=""
+if command -v psql >/dev/null 2>&1; then
+  server_major="$(psql "$DATABASE_URL" -Atc "SHOW server_version;" 2>/dev/null | grep -oE '^[0-9]+' || true)"
+fi
+if [[ -n "$pg_dump_major" && -n "$server_major" ]] && (( pg_dump_major > server_major )); then
+  if [[ "${ALLOW_NEWER_PG_DUMP:-false}" != "true" ]]; then
+    echo "ERROR: pg_dump major version (${pg_dump_major}) is newer than PostgreSQL server (${server_major})." >&2
+    echo "A dump from a newer pg_dump may fail to restore (e.g. unrecognized configuration parameter \"transaction_timeout\")." >&2
+    echo "Use a matching pg_dump client (v${server_major}) or set ALLOW_NEWER_PG_DUMP=true to override." >&2
+    exit 1
+  fi
+  echo "WARN: ALLOW_NEWER_PG_DUMP=true set; proceeding with pg_dump v${pg_dump_major} against server v${server_major}." >&2
+fi
+
 timestamp="$(date -u +%Y%m%dT%H%M%SZ)-$(openssl rand -hex 4)"
 archive="$BACKUP_DIR/trustfl-${timestamp}.dump.enc"
 manifest="$archive.sha256"

@@ -107,16 +107,21 @@ env \
     config -q
 echo "PASS: remote-client"
 
-# 4. Clients split overlay (dataset mount check updated in WS7)
+# 4. Clients split overlay
 env \
   CLIENT_001_DATASET_DIR="${DUMMY_DIR}" \
   CLIENT_002_DATASET_DIR="${DUMMY_DIR}" \
   CLIENT_003_DATASET_DIR="${DUMMY_DIR}" \
   docker compose --env-file /dev/null \
+    --profile client-001 --profile client-002 --profile client-003 \
     -f docker-compose.yml \
     -f docker-compose.clients.example.yml \
-    config -q
-echo "PASS: clients.example"
+    config > "${DUMMY_DIR}/clients.yml"
+grep -q "target: /data/dataset" "${DUMMY_DIR}/clients.yml" || {
+  echo "FAIL: docker-compose.clients.example.yml does not mount /data/dataset" >&2
+  exit 1
+}
+echo "PASS: clients.example (mounts /data/dataset)"
 
 # 5. Negative test: sepolia overlay MUST fail when required variables are unset.
 if env -u SEPOLIA_RPC_URL -u COORDINATOR_PRIVATE_KEY \

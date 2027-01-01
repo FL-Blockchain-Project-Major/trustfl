@@ -9,10 +9,10 @@
 services:
   client-001:
     volumes:
-      - ${CLIENT_001_DATASET_DIR:?CLIENT_001_DATASET_DIR must be set}:/data:ro
+      - ${CLIENT_001_DATASET_DIR:?CLIENT_001_DATASET_DIR must be set}:/data/dataset:ro
   client-002:
     volumes:
-      - ${CLIENT_002_DATASET_DIR:?CLIENT_002_DATASET_DIR must be set}:/data:ro
+      - ${CLIENT_002_DATASET_DIR:?CLIENT_002_DATASET_DIR must be set}:/data/dataset:ro
   client-003:
     volumes:
-      - ${CLIENT_003_DATASET_DIR:?CLIENT_003_DATASET_DIR must be set}:/data:ro
+      - ${CLIENT_003_DATASET_DIR:?CLIENT_003_DATASET_DIR must be set}:/data/dataset:ro
