@@ -1,0 +1,26 @@
+# Pinned ZKP ceremony artifacts overlay.
+#
+# Mounts a ceremony output directory read-only at /zkp-artifacts for the
+# coordinator and client-001..004, and pins verification_key.json by SHA-256.
+# Required environment variables:
+#   ZKP_CEREMONY_DIR — host directory containing wasm, zkey, and verification_key.json
+#   ZKP_VKEY_SHA256  — expected lowercase SHA-256 hex digest of verification_key.json
+services:
+  coordinator:
+    environment:
+      - ZKP_VKEY_PATH=/zkp-artifacts/verification_key.json
+      - ZKP_VKEY_SHA256=${ZKP_VKEY_SHA256:?set ZKP_VKEY_SHA256}
+    volumes:
+      - ${ZKP_CEREMONY_DIR:?set ZKP_CEREMONY_DIR}:/zkp-artifacts:ro
+  client-001:
+    volumes:
+      - ${ZKP_CEREMONY_DIR:?set ZKP_CEREMONY_DIR}:/zkp-artifacts:ro
+  client-002:
+    volumes:
+      - ${ZKP_CEREMONY_DIR:?set ZKP_CEREMONY_DIR}:/zkp-artifacts:ro
+  client-003:
+    volumes:
+      - ${ZKP_CEREMONY_DIR:?set ZKP_CEREMONY_DIR}:/zkp-artifacts:ro
+  client-004:
+    volumes:
+      - ${ZKP_CEREMONY_DIR:?set ZKP_CEREMONY_DIR}:/zkp-artifacts:ro

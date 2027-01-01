@@ -1,0 +1,18 @@
+# Staging environment overlay.
+#
+# Sets ENVIRONMENT=staging on `api` and `coordinator` only (which activates
+# production-like checks such as disabling create_all_tables() and requiring a
+# non-file coordinator signer). Clients intentionally stay at
+# ENVIRONMENT=development because `build_signer_from_env()` refuses the plain
+# file signer in production-like modes (staging/production) and production-like
+# client startup also enforces HTTPS coordinator URLs and FL_KEY_STORE.
+#
+# Requires running database migrations (`migrate` service / scripts/migrate.sh)
+# before starting `api` and `coordinator`.
+services:
+  api:
+    environment:
+      - ENVIRONMENT=staging
+  coordinator:
+    environment:
+      - ENVIRONMENT=staging

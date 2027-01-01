@@ -396,6 +396,9 @@ jobs:
             > /tmp/trustfl-helm.yaml
           python scripts/validate_rendered_deployment.py /tmp/trustfl-helm.yaml
 
+      - name: Validate Compose overlay combinations
+        run: bash scripts/validate_compose_overlays.sh
+
       - name: Validate Prometheus alert rules with promtool
         run: |
           python3 - <<'PY'

@@ -1,0 +1,19 @@
+# Remote control-plane overlay: allows external machines to run clients
+# against the coordinator over a private network (for example Tailscale).
+#
+# Set COORDINATOR_BIND_ADDRESS to your Tailscale IP (never 0.0.0.0 on the
+# public internet) so the coordinator port is reachable only on that VPN:
+#   COORDINATOR_BIND_ADDRESS=100.x.y.z
+#
+# Required environment variables:
+#   TRUSTFL_ALLOWLIST_FILE       — public-only JSON allowlist mapping client IDs to Ed25519 public keys
+#   TRUSTFL_CLIENT_001_KEY_DIR   — host directory containing client_001's private.pem
+services:
+  coordinator:
+    environment:
+      - COORDINATOR_ENROLLMENT_ALLOWLIST_FILE=/etc/trustfl/allowlist.json
+    volumes:
+      - ${TRUSTFL_ALLOWLIST_FILE:?set TRUSTFL_ALLOWLIST_FILE}:/etc/trustfl/allowlist.json:ro
+  client-001:
+    volumes:
+      - ${TRUSTFL_CLIENT_001_KEY_DIR:?set TRUSTFL_CLIENT_001_KEY_DIR}:/var/lib/trustfl/keys/client_001:ro

@@ -1,0 +1,41 @@
+# Persistent single-node HashiCorp Vault Transit signer overlay.
+#
+# WARNING: `trustfl_vault_data` is declared `external: true` so `docker compose down -v`
+# does not wipe Vault's storage, Transit signing keys, or tokens.
+# NEVER run `docker volume prune` or `docker system prune --volumes` while the
+# `vault-server` container is stopped, or Docker will permanently delete
+# `trustfl_vault_data` and destroy the signing key and all issued tokens.
+# Create the volume once before first bootstrap: `docker volume create trustfl_vault_data`
+# Bootstrap with `scripts/vault_bootstrap.sh`; back up with `scripts/vault_backup.sh`.
+# Unseal after every restart with `scripts/vault_unseal.sh`.
+#
+# Security note: this single-node container runs without TLS inside the Compose
+# network (`tls_disable: true`). See docs/LIMITATIONS.md and docs/runbooks/vault_production.md.
+services:
+  vault-server:
+    image: hashicorp/vault:1.18.3@sha256:8f1ba670da547c6af67be55609bd285c3ee3d8b73f88021adbfc43c82ca409e8
+    command: server
+    restart: unless-stopped
+    environment:
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_LOCAL_CONFIG: '{"storage":{"file":{"path":"/vault/file"}},"listener":{"tcp":{"address":"0.0.0.0:8200","tls_disable":true}},"disable_mlock":true,"ui":false}'
+    volumes:
+      - vault_data:/vault/file
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 5s
+      timeout: 3s
+      retries: 6
+  coordinator:
+    environment:
+      - TRUSTFL_SIGNER_BACKEND=vault
+      - VAULT_ADDR=http://vault-server:8200
+      - VAULT_TOKEN=${COORDINATOR_VAULT_TOKEN:?run the Vault steps first}
+      - COORDINATOR_VAULT_KEY_NAME=trustfl-coordinator
+    depends_on:
+      vault-server:
+        condition: service_healthy
+volumes:
+  vault_data:
+    external: true
+    name: trustfl_vault_data

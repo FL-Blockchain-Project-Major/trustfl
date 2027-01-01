@@ -1,0 +1,20 @@
+# TrustFL public front-door Caddy configuration.
+# TLS is terminated externally by Tailscale Funnel; Caddy serves plain HTTP
+# inside the Compose network only (keep `auto_https off`).
+# Set PUBLIC_HOSTNAME in your public env file to match your Tailscale Funnel
+# hostname; when unset, `{$PUBLIC_HOSTNAME:}:8080` falls back to `:8080`.
+# Only the two Google OIDC endpoints are routed to the API; all other paths
+# go to the Next.js dashboard (which proxies API requests server-side).
+{
+  auto_https off
+  admin off
+}
+{$PUBLIC_HOSTNAME:}:8080 {
+  @oidc path /auth/oidc/login /auth/oidc/callback
+  handle @oidc {
+    reverse_proxy api:8000
+  }
+  handle {
+    reverse_proxy dashboard:3000
+  }
+}
