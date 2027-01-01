@@ -1,0 +1,18 @@
+# Sepolia testnet overlay for the coordinator.
+#
+# Required environment variables:
+#   SEPOLIA_RPC_URL          — HTTPS Sepolia JSON-RPC endpoint (never commit keys/URLs)
+#   COORDINATOR_PRIVATE_KEY  — Coordinator EVM transaction-signing key (funded on Sepolia)
+#
+# Also mounts the deployed contract manifest read-only at /sepolia/contracts.json.
+# Note: transactions on Sepolia are serialized and wait for confirmation; real
+# rounds took 3:23 to 5:00 minutes, so FL_ROUND_TIMEOUT_SECONDS defaults to 300.
+services:
+  coordinator:
+    environment:
+      - BLOCKCHAIN_RPC_URL=${SEPOLIA_RPC_URL:?set SEPOLIA_RPC_URL}
+      - BLOCKCHAIN_CONTRACTS_JSON=/sepolia/contracts.json
+      - COORDINATOR_PRIVATE_KEY=${COORDINATOR_PRIVATE_KEY:?set COORDINATOR_PRIVATE_KEY}
+      - FL_ROUND_TIMEOUT_SECONDS=${FL_ROUND_TIMEOUT_SECONDS:-300}
+    volumes:
+      - ./packages/contracts/deployments/sepolia/contracts.json:/sepolia/contracts.json:ro

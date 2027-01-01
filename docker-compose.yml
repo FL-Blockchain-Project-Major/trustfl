@@ -88,6 +88,9 @@ services:
       retries: 12
       start_period: 90s
 
+  # Safe to re-run: scripts/deploy.js skips deployment when the existing
+  # manifest matches chainId and all three contracts have live bytecode.
+  # Set FORCE_REDEPLOY=true only when intentionally resetting contracts.
   contract-deployer:
     environment:
       HARDHAT_RPC_URL: http://hardhat:8545
@@ -102,6 +105,23 @@ services:
       npx hardhat run scripts/deploy.js --network localhost"
     depends_on:
       hardhat:
+        condition: service_healthy
+
+  # One-shot Alembic migration runner. Safe to re-run on `docker compose up|start`.
+  # Refuses to silently stamp databases that already have app tables without alembic_version.
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ["bash", "scripts/migrate.sh"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    environment:
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:-trustfl}@${DATABASE_HOST:-db}:${DATABASE_PORT:-5432}/${POSTGRES_DB:-trustfl}}
+    depends_on:
+      db:
         condition: service_healthy
 
   api:
@@ -133,6 +153,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       ipfs:
         condition: service_healthy
       redis:
@@ -198,6 +220,7 @@ services:
       - IPFS_API_URL=${IPFS_API_URL:-http://ipfs:5001}
       - STORAGE_BACKEND=ipfs
       - BLOCKCHAIN_ENABLED=true
+      - COORDINATOR_CHAIN_RECONCILE=${COORDINATOR_CHAIN_RECONCILE:-strict}
       - BLOCKCHAIN_RPC_URL=${BLOCKCHAIN_RPC_URL:-http://hardhat:8545}
       - BLOCKCHAIN_CONTRACTS_JSON=/contracts-deployments/localhost/contracts.json
       - COORDINATOR_PRIVATE_KEY=${COORDINATOR_PRIVATE_KEY:-0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}
@@ -218,6 +241,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       api:
         condition: service_healthy
       ipfs:
@@ -234,6 +259,7 @@ services:
       context: .
       dockerfile: apps/client/Dockerfile
     profiles: ["client-001"]
+    restart: "on-failure:3"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_001
@@ -244,6 +270,7 @@ services:
       FL_FEDERATION_ID: ${FL_FEDERATION_ID:-fed-default}
       ZKP_ARTIFACTS_DIR: /zkp-artifacts
       FL_COORDINATOR_URL: ${FL_COORDINATOR_URL:-http://coordinator:8100}
+      FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS: ${FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS:-600}
       FL_DATASET_DIR: /data/dataset
       FL_LOCAL_EPOCHS: ${FL_LOCAL_EPOCHS:-1}
       FL_MAX_SAMPLES: ${FL_MAX_SAMPLES:-50}
@@ -271,6 +298,7 @@ services:
   client-002:
     <<: *client-001
     profiles: ["client-002"]
+    restart: "on-failure:3"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_002
@@ -281,6 +309,7 @@ services:
       FL_FEDERATION_ID: ${FL_FEDERATION_ID:-fed-default}
       ZKP_ARTIFACTS_DIR: /zkp-artifacts
       FL_COORDINATOR_URL: ${FL_COORDINATOR_URL:-http://coordinator:8100}
+      FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS: ${FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS:-600}
       FL_DATASET_DIR: /data/dataset
       FL_LOCAL_EPOCHS: ${FL_LOCAL_EPOCHS:-1}
       FL_MAX_SAMPLES: ${FL_MAX_SAMPLES:-50}
@@ -300,6 +329,7 @@ services:
   client-003:
     <<: *client-001
     profiles: ["client-003"]
+    restart: "on-failure:3"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_003
@@ -310,6 +340,7 @@ services:
       FL_FEDERATION_ID: ${FL_FEDERATION_ID:-fed-default}
       ZKP_ARTIFACTS_DIR: /zkp-artifacts
       FL_COORDINATOR_URL: ${FL_COORDINATOR_URL:-http://coordinator:8100}
+      FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS: ${FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS:-600}
       FL_DATASET_DIR: /data/dataset
       FL_LOCAL_EPOCHS: ${FL_LOCAL_EPOCHS:-1}
       FL_MAX_SAMPLES: ${FL_MAX_SAMPLES:-50}
@@ -329,6 +360,7 @@ services:
   client-004:
     <<: *client-001
     profiles: ["client-004"]
+    restart: "on-failure:3"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_004
@@ -339,6 +371,7 @@ services:
       FL_FEDERATION_ID: ${FL_FEDERATION_ID:-fed-default}
       ZKP_ARTIFACTS_DIR: /zkp-artifacts
       FL_COORDINATOR_URL: ${FL_COORDINATOR_URL:-http://coordinator:8100}
+      FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS: ${FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS:-600}
       FL_DATASET_DIR: /data/dataset
       FL_LOCAL_EPOCHS: ${FL_LOCAL_EPOCHS:-1}
       FL_MAX_SAMPLES: ${FL_MAX_SAMPLES:-50}

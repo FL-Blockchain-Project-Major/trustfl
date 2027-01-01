@@ -13,6 +13,7 @@ from web3.exceptions import ContractLogicError, TransactionNotFound
 
 from packages.blockchain.trustfl_blockchain.tx_policy import (
     TxPolicy,
+    classify_chain_error,
     compute_eip1559_fees,
     detect_reorg,
 )
@@ -71,6 +72,8 @@ class BlockchainClient:
         self._next_nonce: int | None = None
         self._pending_transactions: dict[str, dict[str, Any]] = {}
         self._private_key = private_key
+        self.last_error: str | None = None
+        self.last_error_permanent: bool = False
 
         if not self._connect_first_healthy_rpc():
             raise ConnectionError(f"Cannot connect to EVM at any configured RPC: {self._rpc_urls}")
@@ -137,6 +140,8 @@ class BlockchainClient:
         """Helper to send a transaction with retry logic and receipt handling."""
         entity_key = f"{contract_name}:{function_name}:{entity_type}:{entity_id}"
         with self._tx_lock:
+            self.last_error = None
+            self.last_error_permanent = False
             # Never re-broadcast an operation while a prior broadcast has an
             # unknown receipt.  Reconciliation determines its outcome first.
             if entity_key in self._pending_transactions:
@@ -223,6 +228,8 @@ class BlockchainClient:
                             "FAILED",
                             "Transaction reverted on-chain",
                         )
+                        self.last_error = "Transaction reverted on-chain"
+                        self.last_error_permanent = True
                         logger.error(f"{error_context} failed on-chain (tx: {tx_hash.hex()})")
                         # If it failed on-chain (reverted), retrying exactly won't help unless state changes
                         return False
@@ -237,11 +244,13 @@ class BlockchainClient:
                         "FAILED",
                         str(e),
                     )
+                    self.last_error = str(e)
+                    self.last_error_permanent = True
                     logger.error(f"{error_context} reverted: {e}")
                     return False
                 except Exception as e:
                     logger.warning(f"{error_context} exception on attempt {attempt + 1}: {e}")
-                    if tx_hash is None and not self.tx_policy.should_retry(str(e)):
+                    if tx_hash is None and classify_chain_error(str(e)) == "permanent":
                         # Deterministic revert before broadcast: retrying cannot help.
                         with self._nonce_lock:
                             self._next_nonce = None
@@ -254,6 +263,8 @@ class BlockchainClient:
                             "FAILED",
                             str(e),
                         )
+                        self.last_error = str(e)
+                        self.last_error_permanent = True
                         logger.error(f"{error_context} reverted (not retried): {e}")
                         return False
                     if tx_hash is not None:
@@ -283,6 +294,8 @@ class BlockchainClient:
                     time.sleep(1)
 
             logger.error(f"{error_context} failed after {self.max_retries} attempts")
+            self.last_error = f"Failed after {self.max_retries} attempts"
+            self.last_error_permanent = False
             self._record_transaction(
                 contract_name,
                 function_name,
@@ -469,6 +482,12 @@ class BlockchainClient:
                 entity_id=str(round_id),
                 entity_type="round",
             )
+
+    def get_round_status(self, round_id: int) -> int:
+        """Read-only lookup of TrainingRoundRegistry status (0=None,1=Created,2=Active,3=Finalized)."""
+        with self._tx_lock:
+            existing = self.round_registry.functions.getRound(round_id).call()
+            return int(existing[3])
 
     def get_round_merkle_root(self, round_id: int) -> str | None:
         """Read the on-chain Merkle root (hex) for a finalized round."""

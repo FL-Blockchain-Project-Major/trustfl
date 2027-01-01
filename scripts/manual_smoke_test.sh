@@ -2,9 +2,16 @@
 set -euo pipefail
 
 API_URL="${API_URL:-http://127.0.0.1:8000}"
-COORD_URL="${COORD_URL:-http://127.0.0.1:${COORDINATOR_HOST_PORT:-8100}}"
+coord_host="${COORDINATOR_BIND_ADDRESS:-127.0.0.1}"
+if [[ -z "${coord_host}" || "${coord_host}" == "0.0.0.0" || "${coord_host}" == "::" ]]; then
+  coord_host="127.0.0.1"
+fi
+if [[ "${coord_host}" == *:* && "${coord_host}" != \[*\] ]]; then
+  coord_host="[${coord_host}]"
+fi
+COORD_URL="${COORD_URL:-http://${coord_host}:${COORDINATOR_HOST_PORT:-8100}}"
 DASH_URL="${DASH_URL:-http://127.0.0.1:3000}"
-IPFS_GATEWAY="${IPFS_GATEWAY:-http://127.0.0.1:8081}"
+IPFS_GATEWAY="${IPFS_GATEWAY:-http://127.0.0.1:8081/ipfs}"
 NUM_ROUNDS="${FL_NUM_ROUNDS:-3}"
 FAILURES=0
 

@@ -547,6 +547,7 @@ class CoordinatorPersistence:
                         "id": row.id,
                         "event_type": row.event_type,
                         "payload": payload,
+                        "attempts": row.attempts,
                     }
                 )
             db.commit()
@@ -567,6 +568,19 @@ class CoordinatorPersistence:
             row.next_attempt_at = datetime.now(UTC) + timedelta(
                 seconds=min(300, 2 ** min(row.attempts, 8))
             )
+            db.commit()
+
+    def mark_blockchain_failed(self, event_id: str, error: str) -> None:
+        """Mark an outbox event as terminally FAILED so it is never retried automatically."""
+        with self._session() as db:
+            self.assert_fencing_token(db)
+            row = db.get(self.BlockchainOutbox, event_id)
+            if row is None:
+                return
+            row.attempts += 1
+            row.last_error = error[:512]
+            row.status = "FAILED"
+            row.updated_at = datetime.now(UTC)
             db.commit()
 
     def mark_blockchain_submitted(self, event_id: str, tx_hash: str) -> None:
@@ -592,6 +606,8 @@ class CoordinatorPersistence:
             db.commit()
 
     def process_blockchain_outbox(self, handler, limit: int = 10) -> None:
+        from packages.blockchain.trustfl_blockchain.tx_policy import PermanentChainError
+
         for event in self.claim_blockchain_events(limit):
             try:
                 result = handler(event["event_type"], event["payload"])
@@ -600,6 +616,8 @@ class CoordinatorPersistence:
                 self.mark_blockchain_processed(
                     event["id"], result if isinstance(result, str) else None
                 )
+            except PermanentChainError as exc:
+                self.mark_blockchain_failed(event["id"], str(exc))
             except (OSError, RuntimeError, TypeError, ValueError) as exc:
                 self.mark_blockchain_retry(event["id"], str(exc))
 
@@ -791,6 +809,9 @@ class CoordinatorPersistence:
                 "current_round": active.round_number
                 if active
                 else ((latest.round_number + 1) if latest else 0),
+                "current_round_status": active.status.value
+                if active
+                else (latest.status.value if latest else None),
                 "registered_clients": {
                     c.id: {
                         "status": "ONLINE" if c.is_active else "OFFLINE",

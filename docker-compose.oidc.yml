@@ -1,0 +1,23 @@
+# Google OIDC pass-through overlay.
+#
+# Renamed from `docker-compose.override.yml` so Docker Compose does NOT
+# auto-load it into the default development stack or CI.
+# Every variable defaults to empty (`:-`) so including this overlay with no
+# OIDC configuration is harmless.
+#
+# Note: per-client dataset split mounts previously lived in the local
+# `docker-compose.override.yml` with host-specific paths; use
+# `docker-compose.clients.example.yml` with CLIENT_00X_DATASET_DIR instead.
+services:
+  api:
+    environment:
+      - OIDC_CLIENT_ID=${OIDC_CLIENT_ID:-}
+      - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET:-}
+      - OIDC_REDIRECT_URI=${OIDC_REDIRECT_URI:-}
+      - OIDC_POST_LOGIN_URL=${OIDC_POST_LOGIN_URL:-}
+      - OIDC_SESSION_SECRET=${OIDC_SESSION_SECRET:-}
+      - OIDC_ADMIN_EMAILS=${OIDC_ADMIN_EMAILS:-}
+      - OIDC_READ_EMAILS=${OIDC_READ_EMAILS:-}
+  dashboard:
+    environment:
+      - OIDC_LOGIN_URL=${OIDC_LOGIN_URL:-}

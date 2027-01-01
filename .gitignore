@@ -11,6 +11,7 @@ downloads/
 eggs/
 .eggs/
 lib/
+!packages/contracts/scripts/lib/
 lib64/
 parts/
 sdist/
@@ -114,6 +115,8 @@ storage/ipfs-local/
 
 # Secrets, Environment & Keys
 .env
+*.env
+!*.example
 .env.local
 .env.*.local
 *.pem
@@ -123,6 +126,11 @@ id_rsa
 id_ecdsa
 id_ed25519
 *.secret
+vault-init*.json
+vault-*token*
+client-keys/
+allowlist.json
+*-backup.tgz
 
 # IDEs & System files
 .idea/

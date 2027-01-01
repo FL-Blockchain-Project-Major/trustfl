@@ -13,6 +13,7 @@ if [[ -f "${ENV_FILE}" ]]; then
 fi
 
 export COMPOSE_PROFILES="${COMPOSE_PROFILES:-client-001,client-002,client-003}"
+# Startup order: db -> migrate (scripts/migrate.sh / Alembic) -> api -> coordinator.
 docker compose up -d --build
 
 echo ""

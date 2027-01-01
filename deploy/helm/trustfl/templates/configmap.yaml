@@ -10,5 +10,6 @@ data:
   fl-num-clients: {{ .Values.config.flNumClients | quote }}
   fl-num-rounds: {{ .Values.config.flNumRounds | quote }}
   blockchain-rpc-url: {{ required "config.blockchainRpcUrl must point to an external EVM JSON-RPC endpoint" .Values.config.blockchainRpcUrl | quote }}
+  coordinator-chain-reconcile: {{ .Values.config.coordinatorChainReconcile | default "strict" | quote }}
   ipfs-url: {{ required "config.ipfsUrl must point to an external IPFS endpoint" .Values.config.ipfsUrl | quote }}
   cors-allowed-origins: {{ required "config.corsAllowedOrigins must be configured" .Values.config.corsAllowedOrigins | quote }}

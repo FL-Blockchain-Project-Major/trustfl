@@ -21,3 +21,10 @@
    ROUND_REGISTRY_ADDRESS=<addr> SEPOLIA_RPC_URL="$SEPOLIA_RPC_URL" node packages/contracts/scripts/verify-deploy.js
    ```
 4. Transfer `DEFAULT_ADMIN_ROLE` to the multisig via two-step handover (`proposeAdmin(multisig)` then `acceptAdmin(deployer)` from the multisig).
+
+## Idempotency / Re-run Guard
+`scripts/deploy.js` checks `scripts/lib/deploymentGuard.js` before deploying:
+- If `deployments/<network>/contracts.json` exists, its `chainId` matches the connected network, and all three contracts (`ClientRegistry`, `TrainingRoundRegistry`, `UpdateRegistry`) have non-empty bytecode (`provider.getCode`), it logs the live addresses and **exits 0 without deploying**.
+- If the manifest is missing, lacks `chainId`, targets a different `chainId`, or any contract has empty code (for example after a local Hardhat chain reset), it deploys normally and writes `chainId` into `contracts.json`.
+- To deliberately deploy fresh contracts over a live deployment, pass `FORCE_REDEPLOY=true` (it logs a loud warning).
+- Older manifests created before `chainId` was recorded do not trigger a skip until regenerated or backfilled with `chainId`.

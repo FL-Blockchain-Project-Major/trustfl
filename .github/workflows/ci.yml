@@ -60,6 +60,16 @@ jobs:
           cache: npm
           cache-dependency-path: packages/zkp/package-lock.json
 
+      - name: Install PostgreSQL 15 client tools matching the service container
+        run: |
+          # The runner ships pg_dump 16; scripts/backup_postgres.sh refuses a
+          # pg_dump newer than the server (15), because such dumps can fail to
+          # restore. Use matching client tools instead of overriding the guard.
+          sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
+          sudo apt-get install -y --no-install-recommends postgresql-client-15
+          echo "/usr/lib/postgresql/15/bin" >> "$GITHUB_PATH"
+          /usr/lib/postgresql/15/bin/pg_dump --version
+
       - name: Install dependencies
         run: |
           pip install -r requirements-dev.txt
@@ -395,6 +405,9 @@ jobs:
             --set monitoring.enabled=true \
             > /tmp/trustfl-helm.yaml
           python scripts/validate_rendered_deployment.py /tmp/trustfl-helm.yaml
+
+      - name: Validate Compose overlay combinations
+        run: bash scripts/validate_compose_overlays.sh
 
       - name: Validate Prometheus alert rules with promtool
         run: |

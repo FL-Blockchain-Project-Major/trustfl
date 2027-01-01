@@ -504,6 +504,7 @@ def main() -> None:
         train_fn=train_fn,
         poll_interval=args.poll_interval,
         connection_timeout_seconds=_float_env("FL_CONNECTION_TIMEOUT_SECONDS", 60.0),
+        outage_tolerance_seconds=_float_env("FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS", 600.0),
         federation_id=args.federation_id,
         identity=identity,
         ca_bundle=ca_bundle or None,

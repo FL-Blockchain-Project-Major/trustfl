@@ -5,6 +5,8 @@ COPY pyproject.toml requirements.txt README.md ./
 COPY packages/ ./packages/
 COPY apps/api/ ./apps/api/
 COPY apps/coordinator/ ./apps/coordinator/
+COPY scripts/migrate.sh ./scripts/migrate.sh
+RUN chmod +x ./scripts/migrate.sh
 # API proof tooling imports the shared ML package in some deployment paths.
 # OpenCV needs these runtime libraries on python:slim.
 RUN apt-get update && apt-get install -y --no-install-recommends \

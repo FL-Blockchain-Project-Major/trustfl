@@ -1,0 +1,42 @@
+# Standalone Compose file for running a remote client on another host.
+# No dependency on the rest of the TrustFL control-plane stack.
+#
+# Usage:
+#   FL_CLIENT_ID=client_002 \
+#   FL_COORDINATOR_URL=http://<tailscale-ip>:8100 \
+#   TRUSTFL_KEYS_DIR=/path/to/client-keys \
+#   ZKP_CEREMONY_DIR=/path/to/zkp-ceremony \
+#   FL_DATASET_DIR_HOST=/path/to/dataset-split \
+#     docker compose -f docker-compose.remote-client.yml up --build
+services:
+  client:
+    image: trustfl-client:local
+    build:
+      context: .
+      dockerfile: apps/client/Dockerfile
+    user: "${LOCAL_UID:-1000}:${LOCAL_GID:-1000}"
+    restart: "on-failure"
+    environment:
+      ENVIRONMENT: development
+      FL_CLIENT_ID: ${FL_CLIENT_ID:?set FL_CLIENT_ID}
+      FL_NUM_CLIENTS: "3"
+      FL_FEDERATION_ID: fed-default
+      FL_KEYS_DIR: /var/lib/trustfl/keys
+      FL_IDENTITY_PATH: /var/lib/trustfl/keys/${FL_CLIENT_ID}/private.pem
+      ZKP_ARTIFACTS_DIR: /zkp-artifacts
+      FL_COORDINATOR_URL: ${FL_COORDINATOR_URL:?set FL_COORDINATOR_URL}
+      FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS: ${FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS:-600}
+      FL_DATASET_DIR: /data/dataset
+      FL_LOCAL_EPOCHS: "1"
+      FL_MAX_SAMPLES: ${FL_MAX_SAMPLES:-50}
+      FL_YOLO_IMAGE_SIZE: "320"
+      FL_YOLO_BATCH_SIZE: "4"
+      FL_POLL_INTERVAL_SECONDS: "3.0"
+      MALLOC_ARENA_MAX: "2"
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
+    volumes:
+      - ${TRUSTFL_KEYS_DIR:?set TRUSTFL_KEYS_DIR}/${FL_CLIENT_ID}:/var/lib/trustfl/keys/${FL_CLIENT_ID}:ro
+      - ${ZKP_CEREMONY_DIR:?set ZKP_CEREMONY_DIR}:/zkp-artifacts:ro
+      - ${FL_DATASET_DIR_HOST:?set FL_DATASET_DIR_HOST}:/data/dataset:ro

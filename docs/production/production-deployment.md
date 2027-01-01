@@ -239,13 +239,19 @@ kubectl exec -n trustfl deploy/trustfl-api -- \
 Alembic manages schema migrations. Always run migrations **before** deploying a new
 coordinator or API version.
 
+In Compose (including staging overlays), the one-shot `migrate` service runs
+`scripts/migrate.sh` (`alembic -c apps/api/alembic.ini upgrade head`) automatically
+before `api` and `coordinator` start (`db -> migrate -> api -> coordinator`).
+It is safe to re-run and refuses to silently stamp a database that already has
+application tables without an `alembic_version` table.
+
 ```bash
-# Run as a one-off Job in Kubernetes (recommended)
+# Run as a one-off Job in Kubernetes (recommended; matches Helm migration-job.yaml)
 kubectl run trustfl-migrate \
   --image=ghcr.io/fl-blockchain-project-major/trustfl/api:${TRUSTFL_VERSION} \
   --restart=Never \
   --env="DATABASE_URL=${DATABASE_URL}" \
-  --command -- alembic -c apps/api/alembic.ini upgrade head
+  --command -- bash scripts/migrate.sh
 
 # Wait for completion
 kubectl wait pod/trustfl-migrate --for=condition=Succeeded --timeout=120s
@@ -446,7 +452,8 @@ The following limitations are documented and not yet resolved:
 | **Blockchain registry has no client key versions** | The on-chain record retains the original public-key string; current authorization is enforced by the API database and coordinator signature checks | Treat the chain record as audit/contract state, not as the active public-key authority; include contract migration if on-chain key rotation becomes a requirement |
 | **ZKP files exceed ConfigMap limit** | The WASM artifact is over 1 MiB and cannot be mounted from a Kubernetes ConfigMap | Provision the read-only `trustfl-zkp-artifacts` PVC and populate it with the verified artifacts |
 | **No horizontal scalability demonstrated** | Cannot claim HA without evidence | Multi-instance API has been configured; coordinator cannot scale horizontally by design |
-| **Blockchain confirmation latency** | 15s–60s per round depending on network | Built-in retry/outbox pattern handles this; not suitable for sub-minute round cycles |
+| **Blockchain confirmation latency** | 15s–60s per tx; serialized multi-client rounds took 3:23–5:00 min on Sepolia | Set `FL_ROUND_TIMEOUT_SECONDS` strictly higher than `(tx confirmation time × clients + training)`. Default 60s cannot work on Sepolia (`docker-compose.sepolia.yml` sets `300`, though round 2 ran right up to 300s). |
+| **Coordinator chain reconciliation** | If DB state and chain diverge (reset/redeployed chain or wrong manifest), retrying reverts loops indefinitely | Keep `COORDINATOR_CHAIN_RECONCILE=strict` (default) so startup fails fast on mismatch; use `warn` or `off` only during controlled diagnosis. |
 | **Dashboard has no rate limiting** | DoS risk on the proxy endpoint | Add `nginx.ingress.kubernetes.io/limit-rps` annotation in production |
 | **No automated secret expiry alerts** | Stale credentials go undetected | Configure secrets manager to alert 14 days before expiry |
 

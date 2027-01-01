@@ -2,12 +2,46 @@ import fs from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 import hre from "hardhat";
+import { evaluateDeploymentGuard } from "./lib/deploymentGuard.js";
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 async function main() {
   const { ethers } = await hre.network.create();
+  const network = await ethers.provider.getNetwork();
+  const networkName = network.name === "unknown" ? "localhost" : network.name;
+  const deployDir = path.join(__dirname, "..", "deployments", networkName);
+  const outPath = path.join(deployDir, "contracts.json");
+  const forceRedeploy = String(process.env.FORCE_REDEPLOY || "").toLowerCase() === "true";
+
+  const decision = await evaluateDeploymentGuard({
+    manifestPath: outPath,
+    provider: ethers.provider,
+    forceRedeploy,
+  });
+
+  if (!decision.shouldDeploy) {
+    console.log(
+      `Existing live deployment detected for network=${networkName} (chainId=${decision.chainId}); skipping redeploy:`
+    );
+    for (const [name, addr] of Object.entries(decision.addresses)) {
+      console.log(`  - ${name}: ${addr}`);
+    }
+    console.log("Set FORCE_REDEPLOY=true to explicitly override and deploy fresh contracts.");
+    return JSON.parse(fs.readFileSync(outPath, "utf8"));
+  }
+
+  if (decision.reason === "force_redeploy") {
+    console.warn(
+      `WARNING: FORCE_REDEPLOY=true is set; deploying fresh contracts on network=${networkName} (chainId=${network.chainId}) and overwriting any existing manifest.`
+    );
+  } else {
+    console.log(
+      `Proceeding with deployment on network=${networkName} (chainId=${network.chainId}, reason=${decision.reason}).`
+    );
+  }
+
   const [deployer] = await ethers.getSigners();
   console.log("Deploying contracts with account:", deployer.address);
 
@@ -40,10 +74,6 @@ async function main() {
   console.log("Granted COORDINATOR_ROLE to deployer");
 
   // --- Generate deployment artifacts ---
-  const network = await ethers.provider.getNetwork();
-  const networkName = network.name === "unknown" ? "localhost" : network.name;
-
-  const deployDir = path.join(__dirname, "..", "deployments", networkName);
   fs.mkdirSync(deployDir, { recursive: true });
 
   // Extract ABI using hardhat artifacts
@@ -53,6 +83,7 @@ async function main() {
 
   const deployment = {
     network: networkName,
+    chainId: Number(network.chainId),
     deployedAt: new Date().toISOString(),
     contracts: {
       ClientRegistry:         { address: clientRegistryAddr,   abi: clientRegistryArtifact.abi },
@@ -61,7 +92,6 @@ async function main() {
     },
   };
 
-  const outPath = path.join(deployDir, "contracts.json");
   fs.writeFileSync(outPath, JSON.stringify(deployment, null, 2));
   console.log(`\nDeployment artifacts saved to: deployments/${networkName}/contracts.json`);
 

@@ -102,6 +102,11 @@ spec:
               value: node /app/packages/zkp/src/verify-cli.js
             - name: BLOCKCHAIN_ENABLED
               value: {{ .Values.coordinator.env.BLOCKCHAIN_ENABLED | quote }}
+            - name: COORDINATOR_CHAIN_RECONCILE
+              valueFrom:
+                configMapKeyRef:
+                  name: {{ include "trustfl.fullname" . }}-config
+                  key: coordinator-chain-reconcile
             - name: BLOCKCHAIN_RPC_URL
               valueFrom:
                 configMapKeyRef:

@@ -60,9 +60,9 @@ All Phase 11 objectives have been executed, tested, and verified on `main`. No w
     - `glob` & `minimatch`: MODERATE vulnerabilities remediated by pinning `glob: "^14.0.2"` and `minimatch: "^11.0.1"` via `overrides`.
     - Regenerated `package-lock.json` (`lockfileVersion: 3`). `npm audit --omit=dev --audit-level=high` reports **0 vulnerabilities**. Dashboard tests and build pass.
   - `packages/zkp`:
-    - 15 LOW-severity vulnerabilities originate from transitive dependency `circomlibjs@0.1.7` -> `ethers v5` -> `elliptic`.
-    - **No upstream fix exists** without breaking circomlibjs compatibility.
-    - Verified that in production/CI, `--omit=dev --audit-level=high` passes cleanly because these are development/circuit generation tools, and no HIGH/CRITICAL issues exist.
+    - At the Phase 11 snapshot (`circomlibjs@0.1.7`), 15 LOW-severity vulnerabilities originated from transitive dependency `circomlibjs@0.1.7` -> `ethers v5` -> `elliptic`.
+    - **Update (commit `0d1841c`):** Upgraded to `circomlibjs@0.2.0` (`buildPoseidon("bn128")`), which removes `elliptic` and `ethers` entirely.
+    - Verified that in production/CI, `--omit=dev --audit-level=high` passes cleanly.
 
 ### Objective 3: Update Deprecated GitHub Actions to Node.js 24-Compatible Releases
 
@@ -186,7 +186,8 @@ Per the strict requirements of Phase 11, the following limitations and blockers 
 1. **YOLO Model Architecture Blocker:**
    - `packages/ml_core/trustfl_ml/yolo_wrapper.py` uses `SimulatedDetector`, not a full deep learning YOLO detector. Training on edge devices with real object detection models requires Ultralytics PyTorch dependencies and hardware acceleration.
 2. **ZKP Development Dependency Tree (`elliptic`):**
-   - 15 LOW severity vulnerabilities exist in `packages/zkp` development dependencies from `circomlibjs@0.1.7`. There is currently no upstream patch that preserves compatibility with circomlibjs 0.1.7. Production builds omit dev dependencies.
+   - Historical Phase 11 note: 15 LOW severity vulnerabilities existed in `packages/zkp` development dependencies from `circomlibjs@0.1.7`.
+   - **Update (commit `0d1841c`):** Resolved by upgrading to `circomlibjs@0.2.0` (`buildPoseidon("bn128")`), which drops `elliptic` and `ethers`.
 3. **Air-Gapped Client Privacy Isolation:**
    - In staging tests, client data partitions are isolated on the filesystem, but executed within the same host environment. Full zero-trust network segmentation requires physically isolated edge client nodes or separate VPCs.
 4. **Coordinator Single-Point-of-Failure (Active-Passive Fencing):**

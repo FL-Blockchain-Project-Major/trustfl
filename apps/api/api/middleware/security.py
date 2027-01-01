@@ -10,6 +10,7 @@ Provides:
 from __future__ import annotations
 
 import hashlib
+import ipaddress
 import json
 import logging
 import os
@@ -53,13 +54,42 @@ except ImportError:  # pragma: no cover – observability is optional in test su
 logger = logging.getLogger("trustfl.audit")
 
 
+def _peer_is_trusted(peer: str, raw_trusted: str) -> bool:
+    entries = [item.strip() for item in raw_trusted.split(",") if item.strip()]
+    if not entries:
+        return False
+    try:
+        peer_ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return False
+    for entry in entries:
+        try:
+            if "/" in entry:
+                if peer_ip in ipaddress.ip_network(entry, strict=False):
+                    return True
+            elif peer_ip == ipaddress.ip_address(entry):
+                return True
+        except ValueError:
+            logger.warning("Ignoring invalid TRUSTED_PROXY_IPS entry: %r", entry)
+    return False
+
+
+def _resolve_client_ip(peer: str, forwarded_for: str | None) -> str:
+    raw_trusted = os.environ.get("TRUSTED_PROXY_IPS", "")
+    if not _peer_is_trusted(peer, raw_trusted) or not forwarded_for:
+        return peer
+    candidate = forwarded_for.split(",", 1)[0].strip()
+    if not candidate:
+        return peer
+    try:
+        return str(ipaddress.ip_address(candidate))
+    except ValueError:
+        return peer
+
+
 def _client_ip(request: Request) -> str:
-    trusted = {
-        item.strip() for item in os.environ.get("TRUSTED_PROXY_IPS", "").split(",") if item.strip()
-    }
     peer = request.client.host if request.client else "unknown"
-    forwarded = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
-    return forwarded if peer in trusted and forwarded else peer
+    return _resolve_client_ip(peer, request.headers.get("X-Forwarded-For"))
 
 
 # 1 MB limit on request bodies
@@ -184,13 +214,8 @@ class GlobalRateLimitMiddleware:
             now = time.monotonic()
             peer = (scope.get("client") or ("unknown", 0))[0]
             headers = dict(scope.get("headers", []))
-            trusted = {
-                item.strip()
-                for item in os.environ.get("TRUSTED_PROXY_IPS", "").split(",")
-                if item.strip()
-            }
-            forwarded = headers.get(b"x-forwarded-for", b"").decode("latin-1").split(",")[0].strip()
-            key = forwarded if peer in trusted and forwarded else peer
+            forwarded_raw = headers.get(b"x-forwarded-for", b"").decode("latin-1")
+            key = _resolve_client_ip(peer, forwarded_raw)
             path = scope.get("path", "")
             configured_limit = (
                 os.getenv("API_ZKP_RATE_LIMIT", "10/minute")

@@ -171,6 +171,28 @@ tests:
 
   - interval: 1m
     input_series:
+      - series: 'trustfl_chain_permanent_failures_total{job="coordinator",function="submitUpdate"}'
+        values: '0 0 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TrustFLChainPermanentFailure
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              job: coordinator
+              function: submitUpdate
+
+  - interval: 1m
+    input_series:
+      - series: 'trustfl_chain_permanent_failures_total{job="coordinator",function="submitUpdate"}'
+        values: '0x10'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: TrustFLChainPermanentFailure
+        exp_alerts: []
+
+  - interval: 1m
+    input_series:
       - series: 'trustfl_blockchain_rpc_errors_total{job="coordinator"}'
         values: '0+2x15'
     alert_rule_test:

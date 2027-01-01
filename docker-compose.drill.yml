@@ -1,0 +1,12 @@
+# ============================================================================
+# FAILURE-DRILL ONLY — NEVER USE FOR A REAL DEPLOYMENT
+# ============================================================================
+# Lowers coordinator lease TTL to 10s, runs coordinator in ENVIRONMENT=development
+# so local file signer / restart drills can run without Vault, and enables
+# COORDINATOR_STANDBY=true to test failover lease takeover.
+services:
+  coordinator:
+    environment:
+      - ENVIRONMENT=development
+      - COORDINATOR_LEASE_TTL_SECONDS=10
+      - COORDINATOR_STANDBY=true

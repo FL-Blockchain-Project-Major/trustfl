@@ -2,14 +2,57 @@ from __future__ import annotations
 
 import os
 from dataclasses import dataclass, field
+from typing import Literal
+
+_TRANSIENT_MARKERS = (
+    "connection refused",
+    "connection reset",
+    "connection aborted",
+    "connectionerror",
+    "timeout",
+    "timed out",
+    "nonce too low",
+    "replacement transaction underpriced",
+    "already known",
+    "too many requests",
+    "rate limit",
+    "429",
+    "500",
+    "502",
+    "503",
+    "504",
+    "bad gateway",
+    "service unavailable",
+    "gateway timeout",
+    "reorg",
+    "header not found",
+    "block not found",
+    "missing trie node",
+)
 
 _REVERT_MARKERS = (
     "execution reverted",
+    "reverted with reason string",
     "revert",
     "invalid opcode",
     "out of gas",
     "insufficient funds",
+    "stale or invalid round",
 )
+
+
+class PermanentChainError(RuntimeError):
+    """Raised when an on-chain call fails deterministically and must not be retried indefinitely."""
+
+
+def classify_chain_error(error_message: str) -> Literal["permanent", "transient"]:
+    """Classify an RPC or contract error message as permanent or transient."""
+    lowered = (error_message or "").lower()
+    if any(marker in lowered for marker in _TRANSIENT_MARKERS):
+        return "transient"
+    if any(marker in lowered for marker in _REVERT_MARKERS):
+        return "permanent"
+    return "transient"
 
 
 def apply_gas_buffer(estimated_gas: int, buffer_pct: int = 20) -> int:
@@ -34,8 +77,7 @@ def compute_eip1559_fees(
 
 def is_deterministic_revert(error_message: str) -> bool:
     """Return True if an RPC/chain error is a deterministic revert (do not retry)."""
-    lowered = (error_message or "").lower()
-    return any(marker in lowered for marker in _REVERT_MARKERS)
+    return classify_chain_error(error_message) == "permanent"
 
 
 def detect_reorg(initial_block_hash: str, confirmed_block_hash: str) -> bool:
@@ -64,4 +106,4 @@ class TxPolicy:
         return apply_gas_buffer(estimated_gas, self.gas_buffer_pct)
 
     def should_retry(self, error_message: str) -> bool:
-        return not is_deterministic_revert(error_message)
+        return classify_chain_error(error_message) != "permanent"
