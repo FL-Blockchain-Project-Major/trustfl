@@ -44,6 +44,10 @@ jobs:
 
       - name: Execute benchmarks
         env:
+          ENVIRONMENT: development
+          CORS_ALLOWED_ORIGINS: "http://localhost:3000"
+          API_READ_KEY: "ci-read"
+          API_ADMIN_KEY: "ci-admin"
           ZKP_VERIFY_COMMAND: "node packages/zkp/src/verify-cli.js"
         run: |
           python scripts/run_benchmarks.py --assert-budgets
