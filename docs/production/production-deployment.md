@@ -239,13 +239,19 @@ kubectl exec -n trustfl deploy/trustfl-api -- \
 Alembic manages schema migrations. Always run migrations **before** deploying a new
 coordinator or API version.
 
+In Compose (including staging overlays), the one-shot `migrate` service runs
+`scripts/migrate.sh` (`alembic -c apps/api/alembic.ini upgrade head`) automatically
+before `api` and `coordinator` start (`db -> migrate -> api -> coordinator`).
+It is safe to re-run and refuses to silently stamp a database that already has
+application tables without an `alembic_version` table.
+
 ```bash
-# Run as a one-off Job in Kubernetes (recommended)
+# Run as a one-off Job in Kubernetes (recommended; matches Helm migration-job.yaml)
 kubectl run trustfl-migrate \
   --image=ghcr.io/fl-blockchain-project-major/trustfl/api:${TRUSTFL_VERSION} \
   --restart=Never \
   --env="DATABASE_URL=${DATABASE_URL}" \
-  --command -- alembic -c apps/api/alembic.ini upgrade head
+  --command -- bash scripts/migrate.sh
 
 # Wait for completion
 kubectl wait pod/trustfl-migrate --for=condition=Succeeded --timeout=120s

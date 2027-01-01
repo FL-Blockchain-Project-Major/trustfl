@@ -107,6 +107,23 @@ services:
       hardhat:
         condition: service_healthy
 
+  # One-shot Alembic migration runner. Safe to re-run on `docker compose up|start`.
+  # Refuses to silently stamp databases that already have app tables without alembic_version.
+  migrate:
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    command: ["bash", "scripts/migrate.sh"]
+    restart: "no"
+    healthcheck:
+      disable: true
+    environment:
+      - ENVIRONMENT=${ENVIRONMENT:-development}
+      - DATABASE_URL=${DATABASE_URL:-postgresql://${POSTGRES_USER:-trustfl}:${POSTGRES_PASSWORD:-trustfl}@${DATABASE_HOST:-db}:${DATABASE_PORT:-5432}/${POSTGRES_DB:-trustfl}}
+    depends_on:
+      db:
+        condition: service_healthy
+
   api:
     build:
       context: .
@@ -136,6 +153,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       ipfs:
         condition: service_healthy
       redis:
@@ -222,6 +241,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
       api:
         condition: service_healthy
       ipfs:
