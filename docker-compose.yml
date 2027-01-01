@@ -88,6 +88,9 @@ services:
       retries: 12
       start_period: 90s
 
+  # Safe to re-run: scripts/deploy.js skips deployment when the existing
+  # manifest matches chainId and all three contracts have live bytecode.
+  # Set FORCE_REDEPLOY=true only when intentionally resetting contracts.
   contract-deployer:
     environment:
       HARDHAT_RPC_URL: http://hardhat:8545
