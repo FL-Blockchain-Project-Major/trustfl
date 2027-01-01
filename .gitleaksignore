@@ -74,5 +74,3 @@ b012c0f579c3856da67052c728acf66ecdc6d05f:docs/SCENARIO_1_WALKTHROUGH.md:curl-aut
 b012c0f579c3856da67052c728acf66ecdc6d05f:docs/SCENARIO_1_WALKTHROUGH.md:curl-auth-header:405
 b012c0f579c3856da67052c728acf66ecdc6d05f:docs/SCENARIO_3_WALKTHROUGH.md:curl-auth-header:485
 b012c0f579c3856da67052c728acf66ecdc6d05f:packages/crypto/trustfl_crypto/keys.py:generic-api-key:90
-# Placeholder value in deploy/examples/stack-env.example.sh (commented-out example; not a real key)
-02c50fd85e5e4c6e2b3bcd84d91f4bb3552dc309:deploy/examples/stack-env.example.sh:generic-api-key:12
