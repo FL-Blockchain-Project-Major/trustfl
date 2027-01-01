@@ -2,6 +2,15 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "type": "object",
   "properties": {
+    "config": {
+      "type": "object",
+      "properties": {
+        "coordinatorChainReconcile": {
+          "type": "string",
+          "enum": ["strict", "warn", "off"]
+        }
+      }
+    },
     "autoscaling": {
       "type": "object",
       "properties": {

@@ -118,6 +118,7 @@ config:
   flMinClients: "3"
   flNumClients: "3"
   flNumRounds: "3"
+  coordinatorChainReconcile: "strict"
   blockchainRpcUrl: ""
   ipfsUrl: ""
   corsAllowedOrigins: ""

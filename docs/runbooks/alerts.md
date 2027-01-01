@@ -12,6 +12,10 @@
 - **Cause**: Pending or dead-lettered transactions in `blockchain_outbox`.
 - **Action**: Inspect `GET /blockchain/transactions`, verify RPC health, and retry via `POST /blockchain/transactions/{tx_id}/retry`.
 
+## TrustFLChainPermanentFailure
+- **Cause**: A deterministic contract revert (e.g., `execution reverted`, `stale or invalid round`) occurred twice on a coordinator chain call (`trustfl_chain_permanent_failures_total{function=...}`). Automatic retries have stopped and the outbox event is marked `FAILED`.
+- **Action**: Inspect the `function` label and the stored `last_error` in `blockchain_outbox`. Verify that `BLOCKCHAIN_CONTRACTS_JSON` and `BLOCKCHAIN_RPC_URL` point at the expected deployed contracts (and that the chain was not reset or redeployed). Follow `docs/runbooks/outbox_drain_replay.md` before manually resetting any `FAILED` outbox row.
+
 ## ChainRPCUnavailable
 - **Cause**: Ethereum RPC endpoint unreachable or timing out.
 - **Action**: Verify `BLOCKCHAIN_RPC_URL` / `SEPOLIA_RPC_URL` health and failover RPC provider.

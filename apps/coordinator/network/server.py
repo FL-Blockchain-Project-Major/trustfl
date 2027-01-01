@@ -56,6 +56,10 @@ except ImportError:
     observability_metrics = _FallbackMetrics()  # type: ignore[assignment]
 
 from apps.coordinator.zkp_verifier import ZKPVerifier, field_from_text
+from packages.blockchain.trustfl_blockchain.tx_policy import (
+    PermanentChainError,
+    classify_chain_error,
+)
 from packages.crypto.trustfl_crypto.canonical import (
     canonical_artifact_bytes,
     hash_parameters,
@@ -323,6 +327,9 @@ class CoordinatorState:
         self._finalization_attempts = 0
         self._next_finalization_retry: float | None = None
         self._terminal_error: str | None = None
+        self._chain_permanent_failures: dict[str, int] = {}
+        self._chain_failures_lock = threading.Lock()
+        self._restored_round_status: str | None = None
         # HTTP request nonces are independent of update nonces.  They prevent
         # replay of signed read/heartbeat requests and are bounded by expiry.
         self._request_nonces: dict[str, float] = {}
@@ -339,6 +346,7 @@ class CoordinatorState:
             try:
                 restored = self.persistence.restore_state() or {}
                 self.current_round = int(restored.get("current_round", 0))
+                self._restored_round_status = restored.get("current_round_status")
                 self.registered_clients = restored.get("registered_clients", {})
                 for cid, info in self.registered_clients.items():
                     if info.get("pubkey"):
@@ -419,6 +427,122 @@ class CoordinatorState:
                     "Coordinator state recovery failed; refusing to serve with partial state"
                 )
                 raise
+            self.reconcile_chain_state()
+
+    def reconcile_chain_state(self) -> None:
+        """Compare restored round state against TrainingRoundRegistry at startup."""
+        mode = os.getenv("COORDINATOR_CHAIN_RECONCILE", "strict").strip().lower()
+        if mode not in {"strict", "warn", "off"}:
+            raise ValueError(
+                f"Invalid COORDINATOR_CHAIN_RECONCILE={mode!r}; expected strict, warn, or off"
+            )
+        if mode == "off" or self.blockchain_client is None:
+            return
+        if not (0 < self.current_round <= self.num_rounds):
+            return
+
+        round_id = self.current_round
+        db_status = self._restored_round_status or "COLLECTING"
+        try:
+            if hasattr(self.blockchain_client, "get_round_status"):
+                chain_status = int(self.blockchain_client.get_round_status(round_id))
+            elif hasattr(self.blockchain_client, "round_registry"):
+                chain_status = int(
+                    self.blockchain_client.round_registry.functions.getRound(round_id).call()[3]
+                )
+            else:
+                raise RuntimeError("blockchain client does not expose round status lookup")
+        except Exception as exc:
+            msg = (
+                f"the chain does not know round {round_id}: contracts were redeployed, "
+                f"or the RPC or manifest is wrong (lookup error: {exc})"
+            )
+            if mode == "strict":
+                logger.error("%s", msg)
+                raise RuntimeError(msg) from exc
+            logger.warning("%s (COORDINATOR_CHAIN_RECONCILE=warn; continuing)", msg)
+            return
+
+        if chain_status == 2:
+            logger.info("Chain reconciliation OK: round %d is Active on-chain", round_id)
+            return
+        if chain_status == 1:
+            logger.info(
+                "Chain reconciliation: round %d is Created on-chain; activating idempotently",
+                round_id,
+            )
+            try:
+                ok = bool(self.blockchain_client.activate_round(round_id))
+            except Exception as exc:
+                ok = False
+                err_detail = str(exc)
+            else:
+                err_detail = getattr(self.blockchain_client, "last_error", None) or "activate_round returned False"
+            if not ok:
+                msg = f"failed to activate Created round {round_id} during startup reconciliation: {err_detail}"
+                if mode == "strict":
+                    logger.error("%s", msg)
+                    raise RuntimeError(msg)
+                logger.warning("%s (COORDINATOR_CHAIN_RECONCILE=warn; continuing)", msg)
+            return
+        if chain_status == 0:
+            msg = (
+                f"the chain does not know round {round_id}: contracts were redeployed, "
+                "or the RPC or manifest is wrong"
+            )
+            if mode == "strict":
+                logger.error("%s", msg)
+                raise RuntimeError(msg)
+            logger.warning("%s (COORDINATOR_CHAIN_RECONCILE=warn; continuing)", msg)
+            return
+        if chain_status == 3:
+            if db_status not in {"COMPLETED", "FINALIZED"}:
+                msg = (
+                    f"round {round_id} is already Finalized on-chain while the database shows "
+                    f"it as {db_status}: database is behind the chain"
+                )
+                if mode == "strict":
+                    logger.error("%s", msg)
+                    raise RuntimeError(msg)
+                logger.warning("%s (COORDINATOR_CHAIN_RECONCILE=warn; continuing)", msg)
+            return
+        msg = f"round {round_id} has unexpected on-chain status {chain_status}"
+        if mode == "strict":
+            logger.error("%s", msg)
+            raise RuntimeError(msg)
+        logger.warning("%s (COORDINATOR_CHAIN_RECONCILE=warn; continuing)", msg)
+
+    def _record_chain_permanent_failure(self, function_name: str, error_text: str) -> None:
+        with self._chain_failures_lock:
+            self._chain_permanent_failures[function_name] = (
+                self._chain_permanent_failures.get(function_name, 0) + 1
+            )
+        observability_metrics.inc(
+            "trustfl_chain_permanent_failures_total", {"function": function_name}
+        )
+        logger.error(
+            "Permanent blockchain failure in %s (outbox marked FAILED, automatic retry stopped): %s. "
+            "Check deployed contracts, round state, and docs/runbooks/outbox_drain_replay.md.",
+            function_name,
+            error_text,
+        )
+
+    def _run_chain_call(self, label: str, function_name: str, fn: Any, *args: Any) -> None:
+        def _is_permanent(err_text: str) -> bool:
+            if getattr(self.blockchain_client, "last_error_permanent", False):
+                return True
+            return classify_chain_error(err_text) == "permanent"
+
+        self._chain_call_with_retry(
+            label,
+            fn,
+            *args,
+            permanent_check=lambda exc: (
+                isinstance(exc, PermanentChainError) or _is_permanent(str(exc))
+            ),
+            error_text_fn=lambda: getattr(self.blockchain_client, "last_error", None) or label,
+            on_permanent=lambda msg: self._record_chain_permanent_failure(function_name, msg),
+        )
 
     # ------------------------------------------------------------------
     # Helpers
@@ -905,8 +1029,9 @@ class CoordinatorState:
                     )
                 if self.blockchain_client:
                     try:
-                        self._chain_call_with_retry(
+                        self._run_chain_call(
                             "BLOCKCHAIN_SUBMIT_FAILED",
+                            "submitUpdate",
                             self.blockchain_client.submit_update,
                             update_id,
                             round_id,
@@ -914,6 +1039,28 @@ class CoordinatorState:
                             artifact_hash,
                             nonce,
                         )
+                    except PermanentChainError as exc:
+                        if self.persistence:
+                            if hasattr(self.persistence, "mark_blockchain_failed"):
+                                self.persistence.mark_blockchain_failed(
+                                    f"outbox_update_{update_id}", str(exc)
+                                )
+                                if verified:
+                                    self.persistence.mark_blockchain_failed(
+                                        f"outbox_proof_{update_id}", str(exc)
+                                    )
+                            else:
+                                self.persistence.mark_blockchain_retry(
+                                    f"outbox_update_{update_id}", str(exc)
+                                )
+                        observability_metrics.inc(
+                            "trustfl_updates_total", {"result": "permanent_chain_error"}
+                        )
+                        observability_metrics.observe(
+                            "trustfl_update_processing_seconds",
+                            time.perf_counter() - submit_started,
+                        )
+                        return False
                     except OSError as exc:
                         if self.persistence:
                             submitted_on_chain = self._is_update_submitted_or_pending(update_id)
@@ -932,12 +1079,31 @@ class CoordinatorState:
                         self.persistence.mark_blockchain_processed(f"outbox_update_{update_id}")
                     if verified:
                         try:
-                            self._chain_call_with_retry(
+                            self._run_chain_call(
                                 "BLOCKCHAIN_VERIFICATION_FAILED",
+                                "markVerificationState",
                                 self.blockchain_client.mark_verification_state,
                                 update_id,
                                 True,
                             )
+                        except PermanentChainError as exc:
+                            if self.persistence:
+                                if hasattr(self.persistence, "mark_blockchain_failed"):
+                                    self.persistence.mark_blockchain_failed(
+                                        f"outbox_proof_{update_id}", str(exc)
+                                    )
+                                else:
+                                    self.persistence.mark_blockchain_retry(
+                                        f"outbox_proof_{update_id}", str(exc)
+                                    )
+                            observability_metrics.inc(
+                                "trustfl_updates_total", {"result": "permanent_chain_error"}
+                            )
+                            observability_metrics.observe(
+                                "trustfl_update_processing_seconds",
+                                time.perf_counter() - submit_started,
+                            )
+                            return False
                         except OSError as exc:
                             if self.persistence:
                                 self.persistence.mark_blockchain_retry(
@@ -1113,15 +1279,50 @@ class CoordinatorState:
         return True
 
     @staticmethod
-    def _chain_call_with_retry(label: str, fn: Any, *args: Any) -> None:
-        """Run an idempotent chain call, retrying with exponential backoff."""
+    def _chain_call_with_retry(
+        label: str,
+        fn: Any,
+        *args: Any,
+        permanent_check: Any = None,
+        error_text_fn: Any = None,
+        on_permanent: Any = None,
+    ) -> None:
+        """Run an idempotent chain call, retrying transient errors with bounded backoff.
+
+        Permanent errors (deterministic reverts) are retried at most once to
+        tolerate a brief state race, then raised as PermanentChainError so the
+        caller stops retrying automatically.
+        """
         delay = CHAIN_CALL_RETRY_BASE_SECONDS
+        permanent_failures = 0
+        last_err = label
         for attempt in range(1, CHAIN_CALL_MAX_RETRIES + 1):
+            permanent_to_raise: PermanentChainError | None = None
             try:
                 if fn(*args):
                     return
-            except OSError:
-                pass
+                err_text = error_text_fn() if callable(error_text_fn) else label
+                last_err = str(err_text or label)
+                if callable(permanent_check) and permanent_check(RuntimeError(last_err)):
+                    permanent_failures += 1
+                    if permanent_failures >= 2:
+                        permanent_to_raise = PermanentChainError(f"{label}: {last_err}")
+            except PermanentChainError as exc:
+                last_err = str(exc)
+                permanent_failures += 1
+                if permanent_failures >= 2:
+                    permanent_to_raise = exc
+            except OSError as exc:
+                last_err = str(exc) or label
+                if callable(permanent_check) and permanent_check(exc):
+                    permanent_failures += 1
+                    if permanent_failures >= 2:
+                        permanent_to_raise = PermanentChainError(f"{label}: {last_err}")
+                        permanent_to_raise.__cause__ = exc
+            if permanent_to_raise is not None:
+                if callable(on_permanent):
+                    on_permanent(last_err)
+                raise permanent_to_raise
             if attempt < CHAIN_CALL_MAX_RETRIES:
                 time.sleep(delay)
                 delay = min(delay * 2, 30.0)
@@ -1502,24 +1703,60 @@ class CoordinatorState:
         if not self.persistence or not self.blockchain_client:
             return
 
+        event_attempts: dict[str, int] = {}
+        try:
+            # Capture attempt counts when persistence exposes pending rows.
+            if hasattr(self.persistence, "pending_blockchain_events"):
+                for pending in self.persistence.pending_blockchain_events(limit=100):
+                    event_attempts[str(pending.get("id", ""))] = int(pending.get("attempts", 0))
+        except Exception:
+            pass
+
+        fn_map = {
+            "UPDATE_SUBMISSION": "submitUpdate",
+            "UPDATE_VERIFICATION": "markVerificationState",
+            "ROUND_COMMIT": "finalizeRound",
+        }
+
         def submit(event_type: str, payload: dict) -> bool:
-            if event_type == "UPDATE_SUBMISSION":
-                return self.blockchain_client.submit_update(
-                    payload["update_id"],
-                    payload["round_id"],
-                    payload["client_id"],
-                    payload["artifact_hash"],
-                    payload["nonce"],
+            fn_name = fn_map.get(event_type, event_type)
+            try:
+                if event_type == "UPDATE_SUBMISSION":
+                    ok = self.blockchain_client.submit_update(
+                        payload["update_id"],
+                        payload["round_id"],
+                        payload["client_id"],
+                        payload["artifact_hash"],
+                        payload["nonce"],
+                    )
+                elif event_type == "UPDATE_VERIFICATION":
+                    ok = self.blockchain_client.mark_verification_state(payload["update_id"], True)
+                elif event_type == "ROUND_COMMIT":
+                    ok = self.blockchain_client.finalize_round(
+                        payload["round_id"],
+                        payload["model_version"],
+                        payload.get("merkle_root", ""),
+                    )
+                else:
+                    raise ValueError(f"unknown blockchain outbox event {event_type}")
+            except PermanentChainError as exc:
+                self._record_chain_permanent_failure(fn_name, str(exc))
+                raise
+            if not ok and getattr(self.blockchain_client, "last_error_permanent", False):
+                err_text = getattr(self.blockchain_client, "last_error", None) or f"{fn_name} reverted"
+                event_id = (
+                    f"outbox_update_{payload.get('update_id')}"
+                    if event_type == "UPDATE_SUBMISSION"
+                    else f"outbox_proof_{payload.get('update_id')}"
+                    if event_type == "UPDATE_VERIFICATION"
+                    else f"round:{payload.get('round_id')}:commit:{payload.get('model_version')}"
                 )
-            if event_type == "UPDATE_VERIFICATION":
-                return self.blockchain_client.mark_verification_state(payload["update_id"], True)
-            if event_type == "ROUND_COMMIT":
-                return self.blockchain_client.finalize_round(
-                    payload["round_id"],
-                    payload["model_version"],
-                    payload.get("merkle_root", ""),
-                )
-            raise ValueError(f"unknown blockchain outbox event {event_type}")
+                prior_attempts = event_attempts.get(event_id, 0)
+                if prior_attempts >= 1:
+                    self._record_chain_permanent_failure(fn_name, err_text)
+                    raise PermanentChainError(err_text)
+                raise OSError(err_text)
+            return ok
 
         self.persistence.process_blockchain_outbox(submit)
 
@@ -1838,11 +2075,26 @@ class CoordinatorState:
                 continue
             if self.blockchain_client:
                 try:
-                    self._chain_call_with_retry(
+                    self._run_chain_call(
                         "BLOCKCHAIN_AGGREGATION_FAILED",
+                        "recordAggregation",
                         self.blockchain_client.record_aggregation,
                         uid,
                     )
+                except PermanentChainError as exc:
+                    with self.lock:
+                        if self.current_round == round_id:
+                            self._finalization_pending = False
+                            self._terminal_error = f"permanent chain failure: {exc}"
+                            self._save_recovery_locked()
+                    if self.persistence:
+                        self.persistence.transition_round(
+                            round_id,
+                            {"COMMITTING", "COMPLETED"},
+                            "RECOVERY_REQUIRED",
+                            {"reason": "BLOCKCHAIN_PERMANENT_FAILURE", "error": str(exc)[:256]},
+                        )
+                    return False
                 except OSError as exc:
                     logger.warning(
                         "Recording aggregation for %s in round %d failed (%s); will retry",
@@ -1876,15 +2128,59 @@ class CoordinatorState:
                     },
                     status="PROCESSING",
                 )
+            permanent_finalize_err: str | None = None
             try:
                 finalized = not self.blockchain_client or self.blockchain_client.finalize_round(
                     round_id, model_version, commit_state.get("merkle_root") or ""
                 )
+                if (
+                    not finalized
+                    and self.blockchain_client
+                    and getattr(self.blockchain_client, "last_error_permanent", False)
+                ):
+                    permanent_finalize_err = (
+                        getattr(self.blockchain_client, "last_error", None)
+                        or "finalize_round reverted"
+                    )
+            except PermanentChainError as exc:
+                permanent_finalize_err = str(exc)
+                finalized = False
             except OSError as exc:
                 logger.warning(
                     "Blockchain finalize_round(%d) failed (%s); will retry", round_id, exc
                 )
                 finalized = False
+            if permanent_finalize_err is not None:
+                prior_perm = int(commit_state.get("permanent_finalize_failures", 0)) + 1
+                commit_state["permanent_finalize_failures"] = prior_perm
+                if prior_perm >= 2:
+                    self._record_chain_permanent_failure("finalizeRound", permanent_finalize_err)
+                    if self.persistence and self.blockchain_client:
+                        if hasattr(self.persistence, "mark_blockchain_failed"):
+                            self.persistence.mark_blockchain_failed(
+                                event_key, permanent_finalize_err
+                            )
+                        else:
+                            self.persistence.mark_blockchain_retry(
+                                event_key, permanent_finalize_err
+                            )
+                        self.persistence.transition_round(
+                            round_id,
+                            {"COMMITTING", "COMPLETED"},
+                            "RECOVERY_REQUIRED",
+                            {
+                                "reason": "BLOCKCHAIN_PERMANENT_FAILURE",
+                                "error": permanent_finalize_err[:256],
+                            },
+                        )
+                    with self.lock:
+                        if self.current_round == round_id:
+                            self._finalization_pending = False
+                            self._terminal_error = (
+                                f"permanent chain failure: {permanent_finalize_err}"
+                            )
+                            self._save_recovery_locked()
+                    return False
             if not finalized:
                 if self.persistence and self.blockchain_client:
                     self.persistence.mark_blockchain_retry(event_key, "finalize_round failed")
@@ -1992,36 +2288,38 @@ class CoordinatorState:
                 return False
         if self.blockchain_client:
             try:
-                self._chain_call_with_retry(
+                self._run_chain_call(
                     f"BLOCKCHAIN_ROUND_{round_id}_CREATE_FAILED",
+                    "createRound",
                     self.blockchain_client.create_round,
                     round_id,
                     model_version,
                 )
-            except OSError:
-                logger.error("Blockchain round %d creation failed", round_id)
+            except (PermanentChainError, OSError) as exc:
+                logger.error("Blockchain round %d creation failed: %s", round_id, exc)
                 if self.persistence:
                     self.persistence.transition_round(
                         round_id,
                         {"COLLECTING"},
                         "RECOVERY_REQUIRED",
-                        {"reason": "BLOCKCHAIN_ROUND_CREATE_FAILED"},
+                        {"reason": "BLOCKCHAIN_ROUND_CREATE_FAILED", "error": str(exc)[:256]},
                     )
                 return False
             try:
-                self._chain_call_with_retry(
+                self._run_chain_call(
                     f"BLOCKCHAIN_ROUND_{round_id}_ACTIVATE_FAILED",
+                    "activateRound",
                     self.blockchain_client.activate_round,
                     round_id,
                 )
-            except OSError:
-                logger.error("Blockchain round %d activation failed", round_id)
+            except (PermanentChainError, OSError) as exc:
+                logger.error("Blockchain round %d activation failed: %s", round_id, exc)
                 if self.persistence:
                     self.persistence.transition_round(
                         round_id,
                         {"COLLECTING"},
                         "RECOVERY_REQUIRED",
-                        {"reason": "BLOCKCHAIN_ROUND_ACTIVATE_FAILED"},
+                        {"reason": "BLOCKCHAIN_ROUND_ACTIVATE_FAILED", "error": str(exc)[:256]},
                     )
                 return False
             if self.persistence:
@@ -2207,7 +2505,15 @@ class _Handler(BaseHTTPRequestHandler):
                 "# HELP trustfl_coordinator_audit_events_total Total coordinator security audit events",
                 "# TYPE trustfl_coordinator_audit_events_total counter",
                 f"trustfl_coordinator_audit_events_total {int(getattr(self.state, '_audit_events_total', 0))}",
+                "# HELP trustfl_chain_permanent_failures_total Total permanent blockchain call failures (not retried)",
+                "# TYPE trustfl_chain_permanent_failures_total counter",
             ]
+            with getattr(self.state, "_chain_failures_lock", threading.Lock()):
+                perm_counts = dict(getattr(self.state, "_chain_permanent_failures", {}))
+            for fn_name, count in sorted(perm_counts.items()):
+                lines.append(
+                    f'trustfl_chain_permanent_failures_total{{function="{fn_name}"}} {int(count)}'
+                )
             body = ("\n".join(lines) + "\n").encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/plain; version=0.0.4; charset=utf-8")

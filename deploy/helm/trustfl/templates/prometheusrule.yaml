@@ -44,6 +44,11 @@ spec:
           for: 5m
           labels:
             severity: critical
+        - alert: TrustFLChainPermanentFailure
+          expr: increase(trustfl_chain_permanent_failures_total[15m]) > 0
+          for: 1m
+          labels:
+            severity: critical
         - alert: TrustFLRpcDown
           expr: increase(trustfl_blockchain_rpc_errors_total[5m]) > 5
           for: 5m

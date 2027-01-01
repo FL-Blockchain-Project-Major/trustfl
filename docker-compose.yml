@@ -201,6 +201,7 @@ services:
       - IPFS_API_URL=${IPFS_API_URL:-http://ipfs:5001}
       - STORAGE_BACKEND=ipfs
       - BLOCKCHAIN_ENABLED=true
+      - COORDINATOR_CHAIN_RECONCILE=${COORDINATOR_CHAIN_RECONCILE:-strict}
       - BLOCKCHAIN_RPC_URL=${BLOCKCHAIN_RPC_URL:-http://hardhat:8545}
       - BLOCKCHAIN_CONTRACTS_JSON=/contracts-deployments/localhost/contracts.json
       - COORDINATOR_PRIVATE_KEY=${COORDINATOR_PRIVATE_KEY:-0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80}
