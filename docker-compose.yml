@@ -238,6 +238,7 @@ services:
       context: .
       dockerfile: apps/client/Dockerfile
     profiles: ["client-001"]
+    restart: "on-failure:3"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_001
@@ -248,6 +249,7 @@ services:
       FL_FEDERATION_ID: ${FL_FEDERATION_ID:-fed-default}
       ZKP_ARTIFACTS_DIR: /zkp-artifacts
       FL_COORDINATOR_URL: ${FL_COORDINATOR_URL:-http://coordinator:8100}
+      FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS: ${FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS:-600}
       FL_DATASET_DIR: /data/dataset
       FL_LOCAL_EPOCHS: ${FL_LOCAL_EPOCHS:-1}
       FL_MAX_SAMPLES: ${FL_MAX_SAMPLES:-50}
@@ -275,6 +277,7 @@ services:
   client-002:
     <<: *client-001
     profiles: ["client-002"]
+    restart: "on-failure:3"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_002
@@ -285,6 +288,7 @@ services:
       FL_FEDERATION_ID: ${FL_FEDERATION_ID:-fed-default}
       ZKP_ARTIFACTS_DIR: /zkp-artifacts
       FL_COORDINATOR_URL: ${FL_COORDINATOR_URL:-http://coordinator:8100}
+      FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS: ${FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS:-600}
       FL_DATASET_DIR: /data/dataset
       FL_LOCAL_EPOCHS: ${FL_LOCAL_EPOCHS:-1}
       FL_MAX_SAMPLES: ${FL_MAX_SAMPLES:-50}
@@ -304,6 +308,7 @@ services:
   client-003:
     <<: *client-001
     profiles: ["client-003"]
+    restart: "on-failure:3"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_003
@@ -314,6 +319,7 @@ services:
       FL_FEDERATION_ID: ${FL_FEDERATION_ID:-fed-default}
       ZKP_ARTIFACTS_DIR: /zkp-artifacts
       FL_COORDINATOR_URL: ${FL_COORDINATOR_URL:-http://coordinator:8100}
+      FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS: ${FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS:-600}
       FL_DATASET_DIR: /data/dataset
       FL_LOCAL_EPOCHS: ${FL_LOCAL_EPOCHS:-1}
       FL_MAX_SAMPLES: ${FL_MAX_SAMPLES:-50}
@@ -333,6 +339,7 @@ services:
   client-004:
     <<: *client-001
     profiles: ["client-004"]
+    restart: "on-failure:3"
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       FL_CLIENT_ID: client_004
@@ -343,6 +350,7 @@ services:
       FL_FEDERATION_ID: ${FL_FEDERATION_ID:-fed-default}
       ZKP_ARTIFACTS_DIR: /zkp-artifacts
       FL_COORDINATOR_URL: ${FL_COORDINATOR_URL:-http://coordinator:8100}
+      FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS: ${FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS:-600}
       FL_DATASET_DIR: /data/dataset
       FL_LOCAL_EPOCHS: ${FL_LOCAL_EPOCHS:-1}
       FL_MAX_SAMPLES: ${FL_MAX_SAMPLES:-50}

@@ -142,6 +142,7 @@ class DistributedClientAgent:
         identity: ClientIdentity | None = None,
         identity_path: str | None = None,
         ca_bundle: str | None = None,
+        outage_tolerance_seconds: float | None = None,
     ) -> None:
         self.client_id = client_id
         self.coordinator_url = coordinator_url.rstrip("/")
@@ -159,6 +160,14 @@ class DistributedClientAgent:
         self.retry_delay = retry_delay
         self.training_timeout = training_timeout_seconds
         self.connection_timeout = connection_timeout_seconds
+        self.outage_tolerance_seconds = max(
+            0.0,
+            float(
+                outage_tolerance_seconds
+                if outage_tolerance_seconds is not None
+                else os.getenv("FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS", "600")
+            ),
+        )
         self.federation_id = federation_id
         # Identity is durable by default.  Deployments should override this with
         # FL_IDENTITY_PATH (the Compose services mount a per-client key volume).
@@ -221,6 +230,13 @@ class DistributedClientAgent:
         # response, so we infer "federation complete" from persistent
         # unreachability.
         self._consecutive_failures: int = 0
+        self._outage_started_at: float | None = None
+        self._outage_attempt: int = 0
+        self._last_http_status: int | None = None
+        self._fatal_error: bool = False
+        self._needs_reregister: bool = False
+        self.coordinator_unreachable: bool = False
+        self.federation_complete: bool = False
 
     @property
     def is_registered(self) -> bool:
@@ -229,6 +245,56 @@ class DistributedClientAgent:
     @staticmethod
     def _is_loopback(host: str) -> bool:
         return _is_loopback_host(host)
+
+    def _enter_outage(self, reason: str) -> None:
+        if self._outage_started_at is None:
+            self._outage_started_at = time.monotonic()
+            self._outage_attempt = 0
+            if self._registered:
+                self._needs_reregister = True
+            logger.warning(
+                "[%s] Coordinator outage detected (%s); retrying for up to %.1fs.",
+                self.client_id,
+                reason,
+                self.outage_tolerance_seconds,
+            )
+
+    def _clear_outage(self) -> None:
+        if self._outage_started_at is not None:
+            elapsed = time.monotonic() - self._outage_started_at
+            logger.info(
+                "[%s] Coordinator recovered after %.1fs outage.",
+                self.client_id,
+                elapsed,
+            )
+            self._outage_started_at = None
+            self._outage_attempt = 0
+
+    def _handle_outage_wait(self, reason: str) -> bool:
+        """Wait with capped exponential backoff + jitter during an outage.
+
+        Returns True when the outage tolerance budget is exhausted and the agent must stop.
+        """
+        self._enter_outage(reason)
+        assert self._outage_started_at is not None
+        elapsed = time.monotonic() - self._outage_started_at
+        if elapsed >= self.outage_tolerance_seconds:
+            logger.error(
+                "[%s] Coordinator outage exceeded tolerance (%.1fs >= %.1fs); exiting.",
+                self.client_id,
+                elapsed,
+                self.outage_tolerance_seconds,
+            )
+            self.failed = True
+            self.coordinator_unreachable = True
+            self.federation_complete = False
+            self._stop_event.set()
+            return True
+        delay = backoff_delay(self._outage_attempt, self.retry_delay, cap=30.0)
+        remaining = max(0.0, self.outage_tolerance_seconds - elapsed)
+        self._outage_attempt += 1
+        self._stop_event.wait(timeout=min(delay, remaining))
+        return False
 
     def register(self) -> bool:
         """POST /register; returns True on success."""
@@ -252,8 +318,13 @@ class DistributedClientAgent:
         resp = self._post("/register", payload)
         if resp and resp.get("accepted"):
             self._registered = True
+            self._needs_reregister = False
+            self._clear_outage()
             logger.info("[%s] Registered with coordinator.", self.client_id)
             return True
+        if resp is not None and not resp.get("accepted"):
+            # Coordinator explicitly rejected registration (enrollment/key mismatch).
+            self._fatal_error = True
         logger.error("[%s] Registration failed: %s", self.client_id, resp)
         return False
 
@@ -261,16 +332,36 @@ class DistributedClientAgent:
         """
         One poll/train cycle.  Returns True if a training update was submitted.
         """
-        # 1. Heartbeat
-        self._heartbeat()
+        if self._fatal_error:
+            self.failed = True
+            self._stop_event.set()
+            return False
+
+        # If we already detected an outage, probe /status before heartbeating to
+        # avoid multiplying retry delays per poll cycle.
+        if self._outage_started_at is None and not self._needs_reregister:
+            self._heartbeat()
+            if self._fatal_error:
+                self.failed = True
+                self._stop_event.set()
+                return False
 
         # 2. Check if the federation is finished so the client can exit cleanly
         status = self._get_status()
+        if self._fatal_error:
+            self.failed = True
+            self._stop_event.set()
+            return False
         if status is None:
-            # Coordinator unreachable.  If we have already contributed to at
-            # least one round, treat persistent unreachability as "federation
-            # complete" — the coordinator most likely shut down after the final
-            # round without sending a DONE response.
+            if self.outage_tolerance_seconds > 0:
+                reason = (
+                    f"HTTP {self._last_http_status}"
+                    if self._last_http_status is not None
+                    else "unreachable"
+                )
+                self._handle_outage_wait(reason)
+                return False
+            # Legacy behavior when outage tolerance is explicitly disabled (0):
             if self.last_round_submitted > 0:
                 self._consecutive_failures += 1
                 logger.debug(
@@ -291,8 +382,20 @@ class DistributedClientAgent:
                     self.federation_complete = False
                     self._stop_event.set()
             return False
-        # Coordinator responded — reset the failure counter.
+
+        # Coordinator responded — clear outage state and re-register if needed.
         self._consecutive_failures = 0
+        if self._needs_reregister:
+            if not self.register():
+                if self._fatal_error:
+                    self.failed = True
+                    self._stop_event.set()
+                elif self.outage_tolerance_seconds > 0:
+                    self._handle_outage_wait("re-registration failed")
+                return False
+        else:
+            self._clear_outage()
+
         if status.get("status") in ("DONE", "ABORTED"):
             logger.info(
                 "[%s] Federation %s — stopping agent.",
@@ -306,7 +409,17 @@ class DistributedClientAgent:
 
         # 3. Fetch instructions
         instructions = self._get_round_instructions()
+        if self._fatal_error:
+            self.failed = True
+            self._stop_event.set()
+            return False
         if instructions is None:
+            if self._needs_reregister:
+                return False
+            if self.outage_tolerance_seconds > 0 and (
+                self._last_http_status is None or self._last_http_status >= 500
+            ):
+                self._handle_outage_wait("round instructions unavailable")
             return False
 
         if not instructions.get("is_active", False):
@@ -326,8 +439,8 @@ class DistributedClientAgent:
         cached = self._cached_round_submission
         if (
             cached is not None
-            and cached.get("round_id") == round_id
             and cached.get("model_version") == model_version
+            and cached.get("round_id") == round_id
         ):
             new_params = cached["params"]
             n_examples = cached["n_examples"]
@@ -365,9 +478,16 @@ class DistributedClientAgent:
                 metrics,
                 model_version,
             )
-        if submitted:
+        if self._fatal_error:
+            self.failed = True
+            self._stop_event.set()
+        elif submitted:
             self._cached_round_submission = None
             self.last_round_submitted = round_id
+        elif self.outage_tolerance_seconds > 0 and (
+            self._last_http_status is None or self._last_http_status >= 500
+        ):
+            self._handle_outage_wait("submit failed")
         del new_params
         gc.collect()
         self.status = "IDLE"
@@ -378,11 +498,33 @@ class DistributedClientAgent:
         Register then start a background thread that calls step() in a loop.
         """
         if wait_for_registration:
-            deadline_s = float(os.getenv("FL_REGISTRATION_DEADLINE_SECONDS", "300"))
+            default_deadline = (
+                self.outage_tolerance_seconds if self.outage_tolerance_seconds > 0 else 300.0
+            )
+            deadline_s = float(os.getenv("FL_REGISTRATION_DEADLINE_SECONDS", str(default_deadline)))
             deadline_at = time.monotonic() + max(0.0, deadline_s)
-            for attempt in range(self.max_retries):
+            attempt = 0
+            while True:
                 if self.register():
                     break
+                if self._fatal_error:
+                    self.failed = True
+                    logger.error(
+                        "[%s] Registration rejected with fatal error (HTTP %s); exiting immediately.",
+                        self.client_id,
+                        self._last_http_status,
+                    )
+                    self._stop_event.set()
+                    return
+                if self.outage_tolerance_seconds <= 0 and attempt + 1 >= self.max_retries:
+                    self.failed = True
+                    logger.error(
+                        "[%s] Could not register after %d attempts; exiting.",
+                        self.client_id,
+                        self.max_retries,
+                    )
+                    self._stop_event.set()
+                    return
                 if time.monotonic() >= deadline_at:
                     self.failed = True
                     logger.error(
@@ -392,19 +534,12 @@ class DistributedClientAgent:
                     )
                     self._stop_event.set()
                     return
+                if self.outage_tolerance_seconds > 0:
+                    self._enter_outage("registration unreachable")
                 delay = backoff_delay(attempt, self.retry_delay, cap=30.0)
+                attempt += 1
                 remaining = max(0.0, deadline_at - time.monotonic())
                 time.sleep(min(delay, remaining))
-            else:
-                self.failed = True
-                logger.error(
-                    "[%s] Could not register after %d attempts; exiting.",
-                    self.client_id,
-                    self.max_retries,
-                )
-                # Signal stop so main thread exits
-                self._stop_event.set()
-                return
 
         self._bg_thread = threading.Thread(
             target=self._loop, daemon=True, name=f"agent-{self.client_id}"
@@ -649,8 +784,10 @@ class DistributedClientAgent:
                 with urllib.request.urlopen(
                     req, timeout=request_timeout, context=ssl_context
                 ) as resp:
+                    self._last_http_status = getattr(resp, "status", 200)
                     return json.loads(resp.read())
             except urllib.error.HTTPError as exc:
+                self._last_http_status = exc.code
                 logger.debug(
                     "[%s] %s %s attempt %d HTTP %d: %s",
                     self.client_id,
@@ -660,7 +797,19 @@ class DistributedClientAgent:
                     exc.code,
                     exc,
                 )
+                if exc.code == 404 and path != "/register" and self.outage_tolerance_seconds > 0:
+                    # Coordinator may have restarted without this client session yet.
+                    self._needs_reregister = True
+                    break
                 if 400 <= exc.code < 500 and exc.code not in (408, 429):
+                    self._fatal_error = True
+                    logger.error(
+                        "[%s] Fatal HTTP %d from %s %s; not retrying.",
+                        self.client_id,
+                        exc.code,
+                        method,
+                        path,
+                    )
                     break
                 if attempt < self.max_retries - 1:
                     time.sleep(backoff_delay(attempt, self.retry_delay, cap=30.0))
@@ -669,7 +818,9 @@ class DistributedClientAgent:
                 TimeoutError,
                 http.client.HTTPException,
                 ConnectionError,
+                OSError,
             ) as exc:
+                self._last_http_status = None
                 logger.debug(
                     "[%s] %s %s attempt %d failed: %s",
                     self.client_id,
