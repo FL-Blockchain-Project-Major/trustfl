@@ -237,3 +237,32 @@ def test_client_exits_nonzero_when_outage_tolerance_exceeded(monkeypatch, tmp_pa
     assert agent._stop_event.is_set()
     assert agent.failed is True
     assert agent.coordinator_unreachable is True
+
+
+def test_outage_tolerance_default_is_600_seconds_when_env_unset(monkeypatch, tmp_path: Path):
+    """conftest turns tolerance off for legacy tests; the product default must stay 600 s."""
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.delenv("FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS", raising=False)
+    identity = ClientIdentity.generate("client_default")
+    agent = DistributedClientAgent(
+        client_id="client_default",
+        coordinator_url="http://127.0.0.1:8100",
+        train_fn=lambda *_a, **_k: None,
+        identity=identity,
+        identity_path=str(tmp_path / "private.pem"),
+    )
+    assert agent.outage_tolerance_seconds == 600.0
+
+
+def test_outage_tolerance_env_zero_disables_it(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("ENVIRONMENT", "development")
+    monkeypatch.setenv("FL_COORDINATOR_OUTAGE_TOLERANCE_SECONDS", "0")
+    identity = ClientIdentity.generate("client_zero")
+    agent = DistributedClientAgent(
+        client_id="client_zero",
+        coordinator_url="http://127.0.0.1:8100",
+        train_fn=lambda *_a, **_k: None,
+        identity=identity,
+        identity_path=str(tmp_path / "private.pem"),
+    )
+    assert agent.outage_tolerance_seconds == 0.0
