@@ -39,6 +39,9 @@ For complete architectural details and security invariants, consult [docs/ARCHIT
 For environment variable configuration, consult [docs/ENV_SETUP_GUIDE.md](docs/ENV_SETUP_GUIDE.md).
 For Scenario 1 step-by-step execution on real VisDrone data, consult [docs/SCENARIO_1_WALKTHROUGH.md](docs/SCENARIO_1_WALKTHROUGH.md).
 For multi-device and network deployment instructions (LAN/WAN/Localhost), consult [docs/DEPLOYMENT_SCENARIOS.md](docs/DEPLOYMENT_SCENARIOS.md).
+For a real multi-machine run (one coordinator host plus remote clients over Tailscale),
+follow the step-by-step guides for both sides: [host setup](docs/runbooks/host_setup.md)
+and [client setup](docs/runbooks/client_setup.md). Each has Windows (WSL2) and Linux commands.
 For dashboard usage, consult [docs/DASHBOARD.md](docs/DASHBOARD.md). For operations
 and production boundaries, consult [docs/OPERATIONS.md](docs/OPERATIONS.md) and
 [DEPLOYMENT.md](DEPLOYMENT.md).
@@ -107,7 +110,9 @@ mounts only the public enrollment allowlist. This remains a single-host
 demonstration with shared datasets, not evidence of independent data ownership.
 The dashboard is accessible at http://localhost:3000 once services are healthy.
 See [Manual Deployment Setup](docs/MANUAL_DEPLOYMENT_SETUP.md) for client
-identity setup and independent production deployments.
+identity setup and independent production deployments. To run the coordinator on one
+machine and clients on others, see the [host setup guide](docs/runbooks/host_setup.md)
+and the [client setup guide](docs/runbooks/client_setup.md).
 
 ### 5. Published Images (Clean-machine deployment)
 
